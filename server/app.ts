@@ -4,6 +4,8 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { ZodError } from "zod";
 import type { Db } from "./db/client.js";
 import { authRouter, AuthError } from "./http/auth.js";
+import { commerceRouter } from "./http/commerce.js";
+import { DomainError } from "./domain/errors.js";
 
 export function createApp(db: Db) {
   const app = express();
@@ -15,11 +17,16 @@ export function createApp(db: Db) {
     res.json({ ok: true });
   });
   app.use("/api", authRouter(db));
+  app.use("/api", commerceRouter(db));
 
   // One error handler turns known errors into clean JSON responses.
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {
       res.status(400).json({ error: "Invalid input", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
+      return;
+    }
+    if (err instanceof DomainError) {
+      res.status(err.status).json(err.toJSON());
       return;
     }
     if (err instanceof AuthError) {
