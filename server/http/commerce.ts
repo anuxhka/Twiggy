@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { getMenu, searchRestaurants } from "../domain/catalog.js";
 import { addToCart, clearCart, updateCartItem, viewCart } from "../domain/cart.js";
+import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder } from "../domain/orders.js";
 import { requireUser } from "./auth.js";
 
 const bool = z.preprocess((v) => (v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : v), z.boolean());
@@ -45,6 +46,47 @@ export function commerceRouter(db: Db): Router {
   });
   r.delete("/cart", async (req, res) => {
     res.json(await clearCart(db, req.user!));
+  });
+
+  r.post("/orders/preview", async (req, res) => {
+    res.json(await previewOrder(db, req.user!));
+  });
+  r.post("/orders", async (req, res) => {
+    const body = z.object({ confirmation_id: z.string(), acknowledge_total: z.number().int().optional() }).parse(req.body);
+    res.status(201).json(await placeOrder(db, req.user!, body));
+  });
+  r.get("/orders", async (req, res) => {
+    res.json({ orders: await listOrders(db, req.user!) });
+  });
+  r.get("/orders/:id", async (req, res) => {
+    res.json(await trackOrder(db, req.user!, req.params.id));
+  });
+  r.post("/orders/:id/cancel", async (req, res) => {
+    res.json(await cancelOrder(db, req.user!, req.params.id!));
+  });
+
+  // Live tracking (G3): Server-Sent Events. The client reads this with fetch()
+  // so it can send the Authorization header (EventSource cannot). We push a
+  // "status" event whenever the status changes and close on a final state or
+  // after ~4 minutes (the client simply reconnects).
+  r.get("/orders/:id/events", async (req, res) => {
+    const user = req.user!;
+    let last = await trackOrder(db, user, req.params.id);
+    res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" });
+    res.flushHeaders();
+    const send = (data: unknown) => res.write(`event: status\ndata: ${JSON.stringify(data)}\n\n`);
+    send(last);
+    const started = Date.now();
+    let closed = false;
+    req.on("close", () => (closed = true));
+    while (!closed && !["DELIVERED", "CANCELLED"].includes(last.status) && Date.now() - started < 240_000) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const next = await trackOrder(db, user, last.order_id);
+      if (next.status !== last.status) send(next);
+      else res.write(": keep-alive\n\n");
+      last = next;
+    }
+    res.end();
   });
 
   return r;
