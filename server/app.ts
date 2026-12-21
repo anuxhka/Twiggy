@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import type { Db } from "./db/client.js";
 import { authRouter, AuthError } from "./http/auth.js";
 import { commerceRouter } from "./http/commerce.js";
+import { mcpRouter } from "./http/mcp.js";
 import { DomainError } from "./domain/errors.js";
 
 export function createApp(db: Db) {
@@ -18,6 +19,7 @@ export function createApp(db: Db) {
   });
   app.use("/api", authRouter(db));
   app.use("/api", commerceRouter(db));
+  app.use(mcpRouter(db));
 
   // One error handler turns known errors into clean JSON responses.
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
