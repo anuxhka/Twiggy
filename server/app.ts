@@ -6,6 +6,7 @@ import type { Db } from "./db/client.js";
 import { authRouter, AuthError } from "./http/auth.js";
 import { commerceRouter } from "./http/commerce.js";
 import { mcpRouter } from "./http/mcp.js";
+import { chatRouter } from "./http/chat.js";
 import { DomainError } from "./domain/errors.js";
 
 export function createApp(db: Db) {
@@ -18,6 +19,7 @@ export function createApp(db: Db) {
     res.json({ ok: true });
   });
   app.use("/api", authRouter(db));
+  app.use("/api", chatRouter(db));
   app.use("/api", commerceRouter(db));
   app.use(mcpRouter(db));
 
