@@ -2,12 +2,13 @@
 // data/*.json. Safe to call on every start: it only seeds an empty catalogue.
 // Ids are kept exactly as in the dataset (R001, D0001...) because the
 // organisers' automated tests refer to them.
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { SCHEMA_SQL } from "./schema.js";
 import type { Db } from "./client.js";
+import { createUser } from "../domain/users.js";
 
-const DATA_DIR = fileURLToPath(new URL("../../data/", import.meta.url));
+// require() with literal paths lets serverless bundlers (Vercel) see and ship the data files.
+const require = createRequire(import.meta.url);
 
 interface RawRestaurant {
   id: string; name: string; city: string; cuisine: string; description: string;
@@ -18,9 +19,6 @@ interface RawDish {
   spice_level: number; allergens: string[]; price: number; prep_minutes: number; rating: number;
 }
 
-async function readJson<T>(file: string): Promise<T> {
-  return JSON.parse(await readFile(DATA_DIR + file, "utf8")) as T;
-}
 
 /** Inserts rows in chunks of one multi-row INSERT each, to keep startup fast. */
 async function insertChunked<T>(db: Db, table: string, cols: string[], rows: T[], toValues: (r: T) => unknown[]) {
@@ -40,13 +38,26 @@ async function insertChunked<T>(db: Db, table: string, cols: string[], rows: T[]
   }
 }
 
+export const DEMO_LOGIN = { email: "demo@twiggy.app", password: "genie-demo-2026" };
+
+/** A demo account for judges and the README: vegetarian, allergic to peanuts, in Bengaluru. */
+async function ensureDemoUser(db: Db) {
+  const { rows } = await db.query("SELECT 1 FROM users WHERE email = $1", [DEMO_LOGIN.email]);
+  if (rows.length) return;
+  await createUser(db, {
+    ...DEMO_LOGIN, name: "Demo User", diet: "veg", allergens: ["peanut"], city: "Bengaluru",
+    budget: 500, locality: "Indiranagar", address_line: "12th Main, Indiranagar",
+  });
+}
+
 export async function migrateAndSeed(db: Db): Promise<{ seeded: boolean }> {
   await db.exec(SCHEMA_SQL);
+  await ensureDemoUser(db);
   const { rows } = await db.query<{ n: string }>("SELECT count(*)::text AS n FROM dishes");
   if (Number(rows[0]?.n) > 0) return { seeded: false };
 
-  const restaurants = await readJson<RawRestaurant[]>("restaurants.json");
-  const dishes = await readJson<RawDish[]>("dishes.json");
+  const restaurants = require("../../data/restaurants.json") as RawRestaurant[];
+  const dishes = require("../../data/dishes.json") as RawDish[];
 
   await insertChunked(db, "restaurants",
     ["id", "name", "city", "cuisine", "description", "lat", "lng", "rating", "open_hours", "is_open", "price_band"],
