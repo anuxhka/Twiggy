@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS users (
   allergens      TEXT[] NOT NULL DEFAULT '{}',
   budget         INT NOT NULL DEFAULT 500,
   city           TEXT NOT NULL,
+  locality       TEXT NOT NULL,
   address_line   TEXT NOT NULL,
   lat            DOUBLE PRECISION NOT NULL,
   lng            DOUBLE PRECISION NOT NULL,
