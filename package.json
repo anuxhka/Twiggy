@@ -13,7 +13,7 @@
     "build": "vite build",
     "start": "tsx --env-file-if-exists=.env server/index.ts",
     "seed": "tsx --env-file-if-exists=.env server/db/seed-cli.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "vitest run",
     "evals": "tsx --env-file-if-exists=.env evals/run-evals.ts"
   },
