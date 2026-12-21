@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.pglite/
+*.log
+.DS_Store
+.vercel
+evals/results/*.jsonl
