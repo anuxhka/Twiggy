@@ -1,6 +1,8 @@
 // Builds the Express app. Kept separate from index.ts (which listens on a
 // port) so tests and serverless hosts can create the app without a socket.
 import express, { type NextFunction, type Request, type Response } from "express";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { ZodError } from "zod";
 import type { Db } from "./db/client.js";
 import { authRouter, AuthError } from "./http/auth.js";
@@ -22,6 +24,14 @@ export function createApp(db: Db) {
   app.use("/api", chatRouter(db));
   app.use("/api", commerceRouter(db));
   app.use(mcpRouter(db));
+
+  // The built React app (npm run build -> public/), with SPA fallback.
+  // On Vercel the CDN serves public/ before requests reach Express.
+  const webDir = fileURLToPath(new URL("../public/", import.meta.url));
+  if (existsSync(webDir)) {
+    app.use(express.static(webDir, { maxAge: "1h", index: false }));
+    app.get(/^\/(?!api|mcp).*/, (_req, res) => res.sendFile("index.html", { root: webDir }));
+  }
 
   // One error handler turns known errors into clean JSON responses.
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

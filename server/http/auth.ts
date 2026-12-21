@@ -4,7 +4,8 @@ import { rateLimit } from "express-rate-limit";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { profileInputSchema, type UserProfile } from "../domain/profile.js";
+import { DIETS, KNOWN_ALLERGENS, profileInputSchema, type UserProfile } from "../domain/profile.js";
+import { CITIES } from "../domain/cities.js";
 import { AuthError, createUser, issueToken, revokeToken, updateProfile, userFromToken, verifyPassword } from "../domain/users.js";
 
 declare module "express-serve-static-core" {
@@ -47,6 +48,12 @@ const evalProfileSchema = profileInputSchema.extend({ city: profileInputSchema.s
 export function authRouter(db: Db): Router {
   const r = Router();
   const authLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+
+  // Options for the sign-up and profile forms.
+  r.get("/meta", (_req, res) => {
+    const cities = Object.fromEntries(Object.entries(CITIES).map(([c, ls]) => [c, ls.map((l) => ({ name: l.name }))]));
+    res.json({ cities, allergens: KNOWN_ALLERGENS, diets: DIETS });
+  });
 
   r.post("/auth/signup", authLimiter, async (req, res) => {
     const input = signupSchema.parse(req.body);
