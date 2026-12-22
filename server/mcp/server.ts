@@ -92,11 +92,17 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     outputSchema: {
       city: z.string(),
       applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()) }),
+      ignored_keywords: z.array(z.string()).optional().describe("Query words that match nothing on Twiggy and were ignored"),
       total_restaurants: z.number(),
       results: z.array(z.object({
         restaurant, eta_minutes: z.number(), min_price: z.number(), matching_dish_count: z.number(),
         top_dishes: z.array(dish), hidden_for_your_profile: z.number(),
       })),
+      when_nothing_matches: z.object({
+        note: z.string(),
+        closest_dishes: z.array(dish.extend({ restaurant: z.object({ id: z.string(), name: z.string(), cuisine: z.string() }) })),
+        cuisines_in_your_city: z.array(z.string()),
+      }).optional().describe("Only when nothing matched: the closest safe options and the city's cuisines"),
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, (args) => run(() => searchRestaurants(db, user, args)));

@@ -36,15 +36,28 @@ export interface SearchFilters {
 const STOPWORDS = new Set([
   "a", "an", "the", "some", "something", "me", "my", "i", "want", "get", "order", "please", "food", "dish", "dishes",
   "meal", "for", "with", "and", "or", "of", "to", "from", "under", "below", "any", "good", "nice", "tasty",
+  "office", "team", "people", "friends", "family", "us", "two", "three", "four", "five", "ten", "rs", "inr", "rupees",
 ]);
 
-/** "Paneer biryanis please" -> ["paneer", "biryani"] */
+/** "Order 10 paneer biryanis please" -> ["paneer", "biryani"] */
 export function keywords(query: string): string[] {
   return query
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((w) => w.length > 1 && !STOPWORDS.has(w))
+    .filter((w) => w.length > 1 && !STOPWORDS.has(w) && !/^\d+$/.test(w))
     .map((w) => (w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w));
+}
+
+// All searchable text in the catalogue, loaded once (the catalogue is static seed data).
+let vocabulary: string | null = null;
+async function catalogueText(db: Queryable): Promise<string> {
+  if (vocabulary === null) {
+    const { rows } = await db.query<{ t: string }>(
+      "SELECT lower(string_agg(DISTINCT d.name || ' ' || r.name || ' ' || r.cuisine, ' ')) AS t FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id",
+    );
+    vocabulary = rows[0]?.t ?? "";
+  }
+  return vocabulary;
 }
 
 export function publicDish(d: DishRow, user: UserProfile, r: RestaurantRow) {
@@ -82,29 +95,68 @@ export function publicRestaurant(r: RestaurantRow, user: UserProfile) {
   };
 }
 
-export async function searchRestaurants(db: Queryable, user: UserProfile, f: SearchFilters) {
-  const words = f.query ? keywords(f.query) : [];
+/**
+ * Dish rows in the user's city matching the filters. With anyKeyword, a dish
+ * needs only one keyword (used for "closest matches"); otherwise all of them.
+ */
+async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, words: string[], anyKeyword = false) {
   const params: unknown[] = [user.city];
   const where = ["r.city = $1"];
   const add = (sql: string, value: unknown) => {
     params.push(value);
-    where.push(sql.replace("?", `$${params.length}`));
+    return sql.replace("?", `$${params.length}`);
   };
   if (!f.include_closed) where.push("r.is_open");
-  if (f.cuisine) add("r.cuisine ILIKE ?", `%${f.cuisine.trim()}%`);
+  if (f.cuisine) where.push(add("r.cuisine ILIKE ?", `%${f.cuisine.trim()}%`));
   if (f.veg_only) where.push("d.veg_type = 'veg'");
-  if (f.max_price != null) add("d.price <= ?", f.max_price);
-  if (f.min_rating != null) add("r.rating >= ?", f.min_rating);
-  if (f.min_spice != null) add("d.spice_level >= ?", f.min_spice);
-  if (f.max_spice != null) add("d.spice_level <= ?", f.max_spice);
-  // Every keyword must appear in the dish name, restaurant name or cuisine.
-  for (const w of words) add("(d.name || ' ' || r.name || ' ' || r.cuisine) ILIKE ?", `%${w}%`);
+  if (f.max_price != null) where.push(add("d.price <= ?", f.max_price));
+  if (f.min_rating != null) where.push(add("r.rating >= ?", f.min_rating));
+  if (f.min_spice != null) where.push(add("d.spice_level >= ?", f.min_spice));
+  if (f.max_spice != null) where.push(add("d.spice_level <= ?", f.max_spice));
+  const kw = words.map((w) => add("(d.name || ' ' || r.name || ' ' || r.cuisine) ILIKE ?", `%${w}%`));
+  if (kw.length) where.push(anyKeyword ? `(${kw.join(" OR ")})` : kw.join(" AND "));
 
   const { rows } = await db.query<DishRow & { r: RestaurantRow }>(
     `SELECT d.*, row_to_json(r.*) AS r FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
      WHERE ${where.join(" AND ")}`,
     params,
   );
+  return rows;
+}
+
+/**
+ * When a search finds nothing, say what IS available: the closest safe dishes
+ * (any keyword, same cuisine, ignoring price/spice/ETA limits) and the city's
+ * cuisines. One honest answer instead of the agent retrying search after search.
+ */
+async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters, words: string[]) {
+  const relaxed: SearchFilters = { cuisine: f.cuisine, veg_only: f.veg_only };
+  let rows = await queryDishes(db, user, relaxed, words, true);
+  if (rows.length === 0 && f.cuisine) rows = await queryDishes(db, user, { veg_only: f.veg_only }, words, true);
+  const safe = rows.filter((r) => checkDish(user, r).allowed);
+  safe.sort((a, b) => (f.max_price != null ? a.price - b.price : b.rating - a.rating));
+  const { rows: cuisines } = await db.query<{ cuisine: string }>(
+    "SELECT DISTINCT cuisine FROM restaurants WHERE city = $1 AND is_open ORDER BY cuisine",
+    [user.city],
+  );
+  return {
+    note: "Nothing matched every filter. These are the closest safe options; tell the user what was not found and offer these, rather than searching again with small variations.",
+    closest_dishes: safe.slice(0, 5).map((d) => ({
+      ...publicDish(d, user, d.r),
+      restaurant: { id: d.r.id, name: d.r.name, cuisine: d.r.cuisine },
+    })),
+    cuisines_in_your_city: cuisines.map((c) => c.cuisine),
+  };
+}
+
+export async function searchRestaurants(db: Queryable, user: UserProfile, f: SearchFilters) {
+  // Words that appear nowhere in the catalogue ("light", "lunch", "office") would
+  // only force zero results, so they are ignored and reported back.
+  const text = await catalogueText(db);
+  const all = f.query ? keywords(f.query) : [];
+  const words = all.filter((w) => text.includes(w));
+  const ignored = all.filter((w) => !text.includes(w));
+  const rows = await queryDishes(db, user, f, words);
 
   type Group = { restaurant: RestaurantRow; dishes: ReturnType<typeof publicDish>[]; hidden_unsafe: number };
   const groups = new Map<string, Group>();
@@ -150,8 +202,10 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
   return {
     city: user.city,
     applied_profile: { diet: user.diet, allergens: user.allergens },
+    ...(ignored.length ? { ignored_keywords: ignored } : {}),
     total_restaurants: results.length,
     results: results.slice(0, limit),
+    ...(results.length === 0 ? { when_nothing_matches: await closestMatches(db, user, f, words) } : {}),
   };
 }
 
