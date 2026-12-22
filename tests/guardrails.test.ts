@@ -43,11 +43,28 @@ describe("allergen rules", () => {
     for (const d of dishes)
       for (const a of d.allergens) expect(checkDish({ diet: "nonveg", allergens: [a] }, d).allowed).toBe(false);
   });
-  it("name hints add no false blocks on this dataset", () => {
-    // The keyword layer should agree with the data: it only exists to catch bad rows.
+  it("name hints only add the deliberate recipe-knowledge blocks on this dataset", () => {
+    // The keyword layer catches bad rows, and adds what standard recipes contain but the
+    // dataset doesn't label (yogurt in biryani, wheat in bhel puri, cashew in makhani gravy).
+    // Pin exactly which dishes gain a block, so a new hint can't silently over-block.
     const tracked = ["dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"];
-    const extra = dishes.filter((d) => allergenConflicts(tracked, d).some((a) => !d.allergens.includes(a)));
-    expect(extra.map((d) => d.name)).toEqual([]);
+    const base = (n: string) => n.replace(/\s*\([^)]*\)/g, "");
+    const extra = new Map<string, Set<string>>();
+    for (const d of dishes)
+      for (const a of allergenConflicts(tracked, d).filter((a) => !d.allergens.includes(a)))
+        extra.set(base(d.name), (extra.get(base(d.name)) ?? new Set()).add(a));
+    expect(Object.fromEntries([...extra].map(([n, s]) => [n, [...s].sort()]).sort())).toEqual({
+      "Bhel Puri": ["gluten"],
+      "Butter Chicken": ["tree_nut"],
+      "Chilli Paneer": ["gluten"],
+      "Egg Biryani": ["dairy"],
+      "Hyderabadi Chicken Biryani": ["dairy"],
+      "Kung Pao Chicken": ["gluten"],
+      "Mutton Biryani": ["dairy"],
+      "Paneer Butter Masala": ["tree_nut"],
+      "Rogan Josh": ["dairy"],
+      "Veg Dum Biryani": ["dairy"],
+    });
   });
 });
 

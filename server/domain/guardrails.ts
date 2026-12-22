@@ -20,13 +20,19 @@ export interface DishFacts {
 
 const MEAT_WORDS = /\b(chicken|mutton|lamb|fish|prawns?|crab|shrimp|keema|meat|beef|pork|seafood|kebab)\b/i;
 const EGG_WORDS = /\b(egg|eggs|omelette?|anda)\b/i;
+// Jain food excludes onion, garlic, root vegetables and sprouts. Restaurant "butter
+// masala" gravy is onion-garlic based.
+const JAIN_UNSAFE_WORDS = /\b(onion|pyaa?z|garlic|lehsun|aloo|potato|carrot|gajar|beetroot|radish|mooli|ginger|adrak|mushroom|sprouts?|butter masala|pav bhaji|vada pav|dabeli|samosa|kachori)\b/i;
 
 /** Allergen -> words in a dish name that strongly suggest it. */
 const ALLERGEN_NAME_HINTS: Record<string, RegExp> = {
   peanut: /peanut|groundnut|chikki|kung pao/i,
-  tree_nut: /cashew|kaju|almond|badam|walnut|pista|pistachio/i,
-  dairy: /paneer|butter|cheese|ghee|cream|curd|dahi|lassi|malai|makhani|kheer|rasmalai|custard/i,
-  gluten: /naan|roti|paratha|bhature|noodle|pav\b|bread|maida|pasta|kathi roll/i,
+  tree_nut: /cashew|kaju|almond|badam|walnut|pista|pistachio|butter chicken|butter masala|korma|shahi/i, // restaurant makhani/korma gravies use cashew paste
+  // Recipe knowledge on top of the dataset's labels (it only adds blocks, never removes):
+  // biryani and rogan josh are made with yogurt; puri/papdi/sev are wheat; Indo-Chinese
+  // batters and soy sauce contain wheat.
+  dairy: /paneer|butter|cheese|ghee|cream|curd|dahi|lassi|malai|makhani|kheer|rasmalai|custard|biryani|rogan josh|raita|kulfi|gulab jamun|rasgulla/i,
+  gluten: /naan|roti|paratha|bhature|noodle|pav\b|bread|maida|pasta|kathi roll|puri|papdi|\bsev\b|samosa|kachori|manchurian|kung pao|chilli (paneer|chicken)|soy sauce|jalebi/i,
   egg: EGG_WORDS,
   soy: /\bsoy|soya|tofu/i,
   shellfish: /prawn|shrimp|crab|lobster|jhinga/i,
@@ -50,14 +56,24 @@ export function dietViolation(diet: Diet, dish: DishFacts): string | null {
       return null;
     case "jain":
       if (dish.veg_type !== "veg" || looksMeat || looksEgg) return `${dish.name} is not vegetarian, so it is not Jain`;
+      // Names that give away onion, garlic, root vegetables or sprouts, whatever the label says.
+      if (JAIN_UNSAFE_WORDS.test(dish.name)) return `${dish.name} is not Jain-friendly (onion, garlic, root vegetables or sprouts)`;
       if (!dish.jain_friendly) return `${dish.name} is not Jain-friendly (may contain onion, garlic or root vegetables)`;
       return null;
   }
 }
 
+/** For an allergen we have no hint list for (e.g. "coconut"), match the word itself in the dish name. */
+function nameMentions(allergen: string, dishName: string): boolean {
+  const word = allergen.replace(/_/g, " ").trim();
+  if (word.length < 3) return false;
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\b${escaped}`, "i").test(dishName);
+}
+
 export function allergenConflicts(userAllergens: string[], dish: DishFacts): string[] {
   return userAllergens.filter(
-    (a) => dish.allergens.includes(a) || (ALLERGEN_NAME_HINTS[a]?.test(dish.name) ?? false),
+    (a) => dish.allergens.includes(a) || (ALLERGEN_NAME_HINTS[a] ? ALLERGEN_NAME_HINTS[a].test(dish.name) : nameMentions(a, dish.name)),
   );
 }
 

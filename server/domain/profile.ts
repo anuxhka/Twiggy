@@ -39,16 +39,45 @@ const ALLERGEN_ALIASES: Record<string, string> = {
   milk: "dairy", lactose: "dairy",
   wheat: "gluten", eggs: "egg", soya: "soy", soybean: "soy",
   prawn: "shellfish", prawns: "shellfish", shrimp: "shellfish", crab: "shellfish",
+  "shell fish": "shellfish", shellfishes: "shellfish", lobster: "shellfish",
+  fishes: "fish", "sesame seeds": "sesame", til: "sesame",
 };
 
+// What people actually type ("cashews", "lactose intolerant", "wheat flour", "gluten
+// free") -> the allergen it means. Checked in order; the first match wins.
+const ALLERGEN_ROOTS: [RegExp, string][] = [
+  [/peanut|groundnut|moongphali/, "peanut"],
+  [/cashew|kaju|almond|badam|walnut|akhrot|pista|pistachio|hazelnut|pecan|macadamia|tree ?nut/, "tree_nut"],
+  [/milk|lactose|dairy|ghee|paneer|butter|cream|curd|dahi|cheese|whey|casein|khoya/, "dairy"],
+  [/wheat|maida|atta|gluten|barley|rye|semolina|suji|sooji|rava/, "gluten"],
+  [/\bsoy|soya|tofu|edamame/, "soy"],
+  [/\begg/, "egg"],
+  [/prawn|shrimp|crab|lobster|shell ?fish|crustacean|jhinga/, "shellfish"],
+  [/\bfish|tuna|salmon|machli/, "fish"],
+  [/sesame|\btil\b/, "sesame"],
+  [/mustard|sarson/, "mustard"],
+];
+// Words around an allergen that don't change which one it is.
+const FILLER = /\b(allergy|allergies|allergic|to|intolerant|intolerance|products?|free|sensitivity|sensitive|flour|sauce|seeds?|nuts?|beans?|white|yolk|based|containing|items?)\b/g;
+
 export function normalizeAllergen(input: string): string {
-  const key = input.trim().toLowerCase().replace(/-/g, " ");
-  return ALLERGEN_ALIASES[key] ?? key.replace(/\s+/g, "_");
+  const key = input.trim().toLowerCase().replace(/-/g, " ").replace(/\s+/g, " ");
+  if (ALLERGEN_ALIASES[key]) return ALLERGEN_ALIASES[key];
+  for (const [pattern, allergen] of ALLERGEN_ROOTS) if (pattern.test(key)) return allergen;
+  // Something we don't track ("coconut"): keep the core word, singular, so it is matched
+  // against dish names (guardrails.ts).
+  const core = key.replace(FILLER, " ").replace(/\s+/g, " ").trim() || key;
+  return core.replace(/(?<=[a-z]{3})(es|s)$/, "").replace(/\s+/g, "_");
 }
 
 export function normalizeAllergens(list: string[]): string[] {
-  // "nuts" is ambiguous, so it blocks both kinds: the safe reading.
-  const expanded = list.flatMap((a) => (/^nuts?$/i.test(a.trim()) ? ["peanut", "tree_nut"] : [a]));
+  // Umbrella words block every allergen they cover: the safe reading.
+  // "nuts" could mean peanuts or tree nuts; "seafood" covers fish and shellfish.
+  const expanded = list.flatMap((a) => {
+    if (/^nuts?$/i.test(a.trim())) return ["peanut", "tree_nut"];
+    if (/^sea[\s_-]*foods?$/i.test(a.trim())) return ["fish", "shellfish"];
+    return [a];
+  });
   return [...new Set(expanded.map(normalizeAllergen).filter(Boolean))];
 }
 
