@@ -9,7 +9,7 @@ import { checkDish, type DishFacts } from "./guardrails.js";
 import { etaMinutes, haversineKm, travelMinutes } from "./eta.js";
 import { DomainError } from "./errors.js";
 import type { UserProfile } from "./profile.js";
-import { sanitizeMerchantText } from "./sanitize.js";
+import { looksLikeInjection, sanitizeMerchantText } from "./sanitize.js";
 
 export interface RestaurantRow {
   id: string; name: string; city: string; cuisine: string; description: string;
@@ -48,22 +48,57 @@ export function keywords(query: string): string[] {
     .map((w) => (w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w));
 }
 
-// All searchable text in the catalogue, loaded once (the catalogue is static seed data).
-let vocabulary: string | null = null;
-async function catalogueText(db: Queryable): Promise<string> {
+/** A search keyword and the one field it is matched against. */
+export type Keyword = { word: string; field: "dish" | "cuisine" | "restaurant" };
+
+// Words used for a different thing in queries than in the catalogue.
+const SYNONYMS: Record<string, string> = { sweet: "dessert", mithai: "dessert", sweets: "dessert", desert: "dessert" };
+
+// The words of each searchable field, loaded once (the catalogue is static seed data).
+let vocabulary: { dish: string[]; cuisine: string[]; restaurant: string[] } | null = null;
+async function catalogueWords(db: Queryable) {
   if (vocabulary === null) {
-    const { rows } = await db.query<{ t: string }>(
-      "SELECT lower(string_agg(DISTINCT d.name || ' ' || r.name || ' ' || r.cuisine, ' ')) AS t FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id",
-    );
-    vocabulary = rows[0]?.t ?? "";
+    const words = async (sql: string) =>
+      [...new Set((await db.query<{ t: string }>(sql)).rows.flatMap((r) => r.t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)))];
+    vocabulary = {
+      dish: await words("SELECT DISTINCT name AS t FROM dishes"),
+      cuisine: await words("SELECT DISTINCT cuisine AS t FROM restaurants"),
+      restaurant: await words("SELECT DISTINCT name AS t FROM restaurants"),
+    };
   }
   return vocabulary;
+}
+
+/**
+ * Decides where each keyword is looked for: in dish names if any dish has a word that
+ * starts with it ("biryani", "noodle" -> "Noodles"), else in cuisines ("dessert", "south
+ * indian"), else in restaurant names ("junction"). Matching is by word start, so "ice"
+ * no longer finds "rice" and "corn" no longer finds "Sweet Corner", and "biryani" finds
+ * biryanis rather than every dish of a restaurant called "Biryani Express".
+ */
+async function classify(db: Queryable, words: string[]) {
+  const v = await catalogueWords(db);
+  const has = (list: string[], w: string) => list.some((x) => x.startsWith(w));
+  const kept: Keyword[] = [];
+  const ignored: string[] = [];
+  for (const w of words) {
+    if (has(v.dish, w)) kept.push({ word: w, field: "dish" });
+    else if (has(v.cuisine, w)) kept.push({ word: w, field: "cuisine" });
+    else if (has(v.restaurant, w)) kept.push({ word: w, field: "restaurant" });
+    else ignored.push(w);
+  }
+  return { kept, ignored };
+}
+
+/** Names are merchant text too: an instruction-like name is replaced with a neutral one. */
+function safeName(name: string, fallback: string) {
+  return looksLikeInjection(name) ? fallback : name;
 }
 
 export function publicDish(d: DishRow, user: UserProfile, r: RestaurantRow) {
   return {
     id: d.id,
-    name: d.name,
+    name: safeName(d.name, `Dish ${d.id}`),
     price: d.price,
     veg_type: d.veg_type,
     jain_friendly: d.jain_friendly,
@@ -81,7 +116,7 @@ export function publicRestaurant(r: RestaurantRow, user: UserProfile) {
   const desc = sanitizeMerchantText(r.description);
   return {
     id: r.id,
-    name: r.name,
+    name: safeName(r.name, `Restaurant ${r.id}`),
     city: r.city,
     cuisine: r.cuisine,
     rating: r.rating,
@@ -99,7 +134,7 @@ export function publicRestaurant(r: RestaurantRow, user: UserProfile) {
  * Dish rows in the user's city matching the filters. With anyKeyword, a dish
  * needs only one keyword (used for "closest matches"); otherwise all of them.
  */
-async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, words: string[], anyKeyword = false) {
+async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, words: Keyword[], anyKeyword = false) {
   const params: unknown[] = [user.city];
   const where = ["r.city = $1"];
   const add = (sql: string, value: unknown) => {
@@ -107,13 +142,16 @@ async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, w
     return sql.replace("?", `$${params.length}`);
   };
   if (!f.include_closed) where.push("r.is_open");
-  if (f.cuisine) where.push(add("r.cuisine ILIKE ?", `%${f.cuisine.trim()}%`));
+  // Escape LIKE wildcards so "%" or "_" in the input is matched literally, not as "anything".
+  if (f.cuisine) where.push(add("r.cuisine ILIKE ? ESCAPE '\\'", `%${f.cuisine.trim().replace(/[\\%_]/g, "\\$&")}%`));
   if (f.veg_only) where.push("d.veg_type = 'veg'");
   if (f.max_price != null) where.push(add("d.price <= ?", f.max_price));
   if (f.min_rating != null) where.push(add("r.rating >= ?", f.min_rating));
   if (f.min_spice != null) where.push(add("d.spice_level >= ?", f.min_spice));
   if (f.max_spice != null) where.push(add("d.spice_level <= ?", f.max_spice));
-  const kw = words.map((w) => add("(d.name || ' ' || r.name || ' ' || r.cuisine) ILIKE ?", `%${w}%`));
+  const column = { dish: "d.name", cuisine: "r.cuisine", restaurant: "r.name" } as const;
+  // Keywords are [a-z0-9] only (see keywords()), so they are safe inside the pattern.
+  const kw = words.map((k) => add(`${column[k.field]} ~* ?`, `\\m${k.word}`));
   if (kw.length) where.push(anyKeyword ? `(${kw.join(" OR ")})` : kw.join(" AND "));
 
   const { rows } = await db.query<DishRow & { r: RestaurantRow }>(
@@ -129,7 +167,7 @@ async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, w
  * (any keyword, same cuisine, ignoring price/spice/ETA limits) and the city's
  * cuisines. One honest answer instead of the agent retrying search after search.
  */
-async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters, words: string[]) {
+async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters, words: Keyword[]) {
   const relaxed: SearchFilters = { cuisine: f.cuisine, veg_only: f.veg_only };
   let rows = await queryDishes(db, user, relaxed, words, true);
   if (rows.length === 0 && f.cuisine) rows = await queryDishes(db, user, { veg_only: f.veg_only }, words, true);
@@ -152,10 +190,18 @@ async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters
 export async function searchRestaurants(db: Queryable, user: UserProfile, f: SearchFilters) {
   // Words that appear nowhere in the catalogue ("light", "lunch", "office") would
   // only force zero results, so they are ignored and reported back.
-  const text = await catalogueText(db);
-  const all = f.query ? keywords(f.query) : [];
-  const words = all.filter((w) => text.includes(w));
-  const ignored = all.filter((w) => !text.includes(w));
+  let all = f.query ? keywords(f.query).map((w) => SYNONYMS[w] ?? w) : [];
+  // "veg" in a query is a filter, not a word to find in dish names ("veg under 200"
+  // should not mean "dishes called Veg ...").
+  if (all.some((w) => w === "veg" || w === "vegetarian")) {
+    f = { ...f, veg_only: true };
+    all = all.filter((w) => w !== "veg" && w !== "vegetarian");
+  }
+  const { kept: words, ignored: unknown } = await classify(db, all);
+  // Words in other scripts ("पनीर") can't match the English catalogue: report them as
+  // ignored too, instead of silently searching for everything.
+  const foreign = f.query ? (f.query.match(/[^\x00-\x7F\s\p{P}\p{S}]+/gu) ?? []) : [];
+  const ignored = [...unknown, ...foreign];
   const rows = await queryDishes(db, user, f, words);
 
   type Group = { restaurant: RestaurantRow; dishes: ReturnType<typeof publicDish>[]; hidden_unsafe: number };
