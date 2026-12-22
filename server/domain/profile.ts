@@ -2,7 +2,7 @@
 // forms, the eval endpoint and LLMs in many spellings; everything downstream
 // (guardrails especially) only ever sees the canonical form produced here.
 import { z } from "zod";
-import { CITY_NAMES, findLocality, normalizeCity } from "./cities.js";
+import { CITY_NAMES, findLocality, nearestCity, nearestLocality, normalizeCity } from "./cities.js";
 
 export const DIETS = ["veg", "jain", "eggetarian", "nonveg"] as const;
 export type Diet = (typeof DIETS)[number];
@@ -18,7 +18,8 @@ export interface UserProfile {
   allergens: string[];
   budget: number;
   city: string;
-  address: { line: string; locality: string; lat: number; lng: number };
+  /** `line` is the full delivery address; `flat` is its house/flat part, kept so it can be edited on its own. */
+  address: { line: string; flat: string; locality: string; lat: number; lng: number };
   isEval: boolean;
 }
 
@@ -33,6 +34,7 @@ export function normalizeDiet(input: string): Diet | null {
 }
 
 const ALLERGEN_ALIASES: Record<string, string> = {
+  __proto__: null as never, // no inherited keys, so typing "constructor" finds nothing
   peanuts: "peanut", groundnut: "peanut", groundnuts: "peanut",
   "tree nut": "tree_nut", "tree nuts": "tree_nut", treenut: "tree_nut", treenuts: "tree_nut",
   cashew: "tree_nut", almond: "tree_nut", walnut: "tree_nut", pistachio: "tree_nut",
@@ -98,12 +100,36 @@ export const profileInputSchema = z.object({
   budget: z.coerce.number().int().min(50).max(100000).default(500),
   locality: z.string().max(80).optional(),
   address_line: z.string().trim().max(200).optional(),
+  address_flat: z.string().trim().max(80).optional(),
+  // The map pin. Optional so the eval endpoint and older clients still work.
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
 });
 export type ProfileInput = z.infer<typeof profileInputSchema>;
 
+/**
+ * People ordering food must say where it goes: sign-up and profile edits need an address,
+ * and a pin (if sent) must be somewhere Twiggy delivers in the chosen city. Only the eval
+ * endpoint may leave the address out, because the organisers' contract has no such field.
+ */
+export const requireAddress = (input: ProfileInput, ctx: z.RefinementCtx) => {
+  if ((input.address_line ?? "").length < 5)
+    ctx.addIssue({ code: "custom", path: ["address_line"], message: "Add your delivery address so we know where to bring the food" });
+  if ((input.lat == null) !== (input.lng == null))
+    ctx.addIssue({ code: "custom", path: ["lat"], message: "Send both lat and lng, or neither" });
+  else if (input.lat != null && input.city && nearestCity({ lat: input.lat, lng: input.lng! }) !== input.city)
+    ctx.addIssue({ code: "custom", path: ["lat"], message: `That pin is outside the area Twiggy delivers to in ${input.city}` });
+};
+
 /** Turns validated input into the columns we store. */
 export function resolveAddress(input: ProfileInput) {
+  const flat = input.address_flat ?? "";
+  if (input.lat != null && input.lng != null) {
+    // A real pin: delivery times use it exactly, and the area is the one shown on the map.
+    const locality = input.locality?.trim() || nearestLocality(input.city, { lat: input.lat, lng: input.lng }).name;
+    return { line: input.address_line || `${locality}, ${input.city}`, flat, lat: input.lat, lng: input.lng, locality };
+  }
   const locality = findLocality(input.city, input.locality);
   const line = input.address_line?.length ? input.address_line : `${locality.name}, ${input.city}`;
-  return { line, lat: locality.lat, lng: locality.lng, locality: locality.name };
+  return { line, flat, lat: locality.lat, lng: locality.lng, locality: locality.name };
 }

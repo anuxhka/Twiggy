@@ -4,9 +4,10 @@ import { rateLimit } from "express-rate-limit";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { DIETS, KNOWN_ALLERGENS, profileInputSchema, type UserProfile } from "../domain/profile.js";
+import { DIETS, KNOWN_ALLERGENS, profileInputSchema, requireAddress, type UserProfile } from "../domain/profile.js";
 import { CITIES } from "../domain/cities.js";
-import { AuthError, createUser, issueToken, revokeToken, updateProfile, userFromToken, verifyPassword } from "../domain/users.js";
+import { placeAt, searchPlaces } from "../domain/geo.js";
+import { AuthError, createUser, issueToken, revokeToken, tokenLabel, updateProfile, userFromToken, verifyPassword } from "../domain/users.js";
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -35,24 +36,60 @@ export function requireUser(db: Db) {
   };
 }
 
+/**
+ * A token made for an AI client ("Create MCP token", pasted into Claude Desktop or
+ * Cursor) can order, but can't rewrite the user's diet and allergies or mint more
+ * tokens: those stay with the person's own web login.
+ */
+function webOnly(db: Db) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    if ((await tokenLabel(db, req.token!)) === "mcp") {
+      res.status(403).json({ error: "This token is for AI clients. Change your profile or create tokens from the Twiggy website." });
+      return;
+    }
+    next();
+  };
+}
+
 const signupSchema = profileInputSchema.extend({
   email: z.string().trim().email().max(200),
   password: z.string().min(8).max(200),
   name: z.string().trim().min(1).max(80),
-});
+}).superRefine(requireAddress);
+const profileUpdateSchema = profileInputSchema.superRefine(requireAddress);
 
 // The organisers' contract: {"diet", "allergens", "city", "budget"} -> {"token"}.
-// Lenient on omissions (city defaults to Bengaluru) so a test harness never trips on a missing field.
-const evalProfileSchema = profileInputSchema.extend({ city: profileInputSchema.shape.city.default("Bengaluru") });
+// Lenient on shape so a test harness never trips on formatting: city defaults to
+// Bengaluru, allergens may be a comma-separated string or null, budget may be null or
+// fractional. The diet is never guessed: without one there is no safe default.
+const evalProfileSchema = profileInputSchema.extend({
+  city: profileInputSchema.shape.city.default("Bengaluru"),
+  allergens: z.preprocess(
+    (v) => (v == null ? [] : typeof v === "string" ? v.split(/[,;/]|\band\b/).map((x) => x.trim()).filter(Boolean) : v),
+    profileInputSchema.shape.allergens,
+  ),
+  budget: z.preprocess((v) => (v == null || v === "" ? undefined : typeof v === "number" ? Math.round(v) : v), profileInputSchema.shape.budget),
+});
 
 export function authRouter(db: Db): Router {
   const r = Router();
-  const authLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+  const authLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false, message: { error: "Too many attempts. Wait a minute and try again." } });
 
   // Options for the sign-up and profile forms.
   r.get("/meta", (_req, res) => {
-    const cities = Object.fromEntries(Object.entries(CITIES).map(([c, ls]) => [c, ls.map((l) => ({ name: l.name }))]));
+    const cities = Object.fromEntries(Object.entries(CITIES).map(([c, ls]) => [c, ls])); // the first entry is the centre, where the map opens
     res.json({ cities, allergens: KNOWN_ALLERGENS, diets: DIETS });
+  });
+
+  // The map picker, used before sign-up too, so no login. POST keeps addresses out of URL logs.
+  const geoLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-8", legacyHeaders: false, message: { error: "Too many address searches. Wait a minute and try again." } });
+  r.post("/geo/search", geoLimiter, async (req, res) => {
+    const { query, city } = z.object({ query: z.string().trim().min(3).max(100), city: profileInputSchema.shape.city }).parse(req.body);
+    res.json({ places: await searchPlaces(query, city) });
+  });
+  r.post("/geo/reverse", geoLimiter, async (req, res) => {
+    const { lat, lng } = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).parse(req.body);
+    res.json({ place: await placeAt(lat, lng) }); // null: outside the cities Twiggy serves
   });
 
   r.post("/auth/signup", authLimiter, async (req, res) => {
@@ -78,13 +115,17 @@ export function authRouter(db: Db): Router {
     res.json({ user: req.user });
   });
 
-  r.put("/me", requireUser(db), async (req, res) => {
-    const input = profileInputSchema.parse(req.body);
+  r.put("/me", requireUser(db), webOnly(db), async (req, res) => {
+    // PUT replaces the profile, so allergens must be sent (an empty list is fine):
+    // a body that leaves them out must not silently wipe someone's allergies.
+    if (req.body && typeof req.body === "object" && !("allergens" in req.body))
+      throw new z.ZodError([{ code: "custom", path: ["allergens"], message: "Required: send the full profile, including allergens ([] for none)", input: undefined }]);
+    const input = profileUpdateSchema.parse(req.body);
     res.json({ user: await updateProfile(db, req.user!.id, input) });
   });
 
   /** A separate long-lived token to paste into Claude Desktop / Cursor. */
-  r.post("/me/mcp-token", requireUser(db), async (req, res) => {
+  r.post("/me/mcp-token", requireUser(db), webOnly(db), async (req, res) => {
     res.status(201).json({ token: await issueToken(db, req.user!.id, "mcp") });
   });
 

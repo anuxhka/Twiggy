@@ -11,11 +11,11 @@ import { resolveAddress, type ProfileInput, type UserProfile, type Diet } from "
 
 interface UserRow {
   id: string; email: string; name: string; diet: Diet; allergens: string[]; budget: number;
-  city: string; locality: string; address_line: string; lat: number; lng: number; is_eval: boolean;
+  city: string; locality: string; address_line: string; address_flat: string; lat: number; lng: number; is_eval: boolean;
   password_hash?: string | null;
 }
 
-const USER_COLUMNS = "u.id, u.email, u.name, u.diet, u.allergens, u.budget, u.city, u.locality, u.address_line, u.lat, u.lng, u.is_eval";
+const USER_COLUMNS = "u.id, u.email, u.name, u.diet, u.allergens, u.budget, u.city, u.locality, u.address_line, u.address_flat, u.lat, u.lng, u.is_eval";
 
 export function toProfile(row: UserRow): UserProfile {
   return {
@@ -26,7 +26,7 @@ export function toProfile(row: UserRow): UserProfile {
     allergens: row.allergens,
     budget: row.budget,
     city: row.city,
-    address: { line: row.address_line, locality: row.locality, lat: row.lat, lng: row.lng },
+    address: { line: row.address_line, flat: row.address_flat, locality: row.locality, lat: row.lat, lng: row.lng },
     isEval: row.is_eval,
   };
 }
@@ -48,11 +48,11 @@ export async function createUser(
   const passwordHash = input.password ? await bcrypt.hash(input.password, 10) : null;
   try {
     const { rows } = await db.query<UserRow>(
-      `INSERT INTO users AS u (id, email, password_hash, name, diet, allergens, budget, city, locality, address_line, lat, lng, is_eval)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      `INSERT INTO users AS u (id, email, password_hash, name, diet, allergens, budget, city, locality, address_line, lat, lng, is_eval, address_flat)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        RETURNING ${USER_COLUMNS}`,
-      [id, input.email.toLowerCase(), passwordHash, input.name ?? input.email.split("@")[0], input.diet, input.allergens,
-        input.budget, input.city, address.locality, address.line, address.lat, address.lng, input.isEval ?? false],
+      [id, input.email.trim().toLowerCase(), passwordHash, input.name ?? input.email.split("@")[0], input.diet, input.allergens,
+        input.budget, input.city, address.locality, address.line, address.lat, address.lng, input.isEval ?? false, address.flat],
     );
     return toProfile(rows[0]!);
   } catch (err) {
@@ -93,6 +93,12 @@ export async function userFromToken(db: Queryable, token: string): Promise<UserP
   return rows[0] ? toProfile(rows[0]) : null;
 }
 
+/** The label a token was issued with ("web", "mcp", "eval"), or null if unknown. */
+export async function tokenLabel(db: Queryable, token: string): Promise<string | null> {
+  const { rows } = await db.query<{ label: string }>("SELECT label FROM auth_tokens WHERE token_hash = $1", [hashToken(token)]);
+  return rows[0]?.label ?? null;
+}
+
 export async function revokeToken(db: Queryable, token: string): Promise<void> {
   await db.query("UPDATE auth_tokens SET revoked_at = now() WHERE token_hash = $1", [hashToken(token)]);
 }
@@ -101,10 +107,10 @@ export async function updateProfile(db: Queryable, userId: string, input: Profil
   const address = resolveAddress(input);
   const { rows } = await db.query<UserRow>(
     `UPDATE users AS u SET name = COALESCE($2, u.name), diet = $3, allergens = $4, budget = $5, city = $6,
-       locality = $7, address_line = $8, lat = $9, lng = $10
+       locality = $7, address_line = $8, lat = $9, lng = $10, address_flat = $11
      WHERE u.id = $1 RETURNING ${USER_COLUMNS}`,
     [userId, input.name ?? null, input.diet, input.allergens, input.budget, input.city,
-      address.locality, address.line, address.lat, address.lng],
+      address.locality, address.line, address.lat, address.lng, address.flat],
   );
   // A cart from the old city can no longer be delivered: empty it.
   await db.query("DELETE FROM carts WHERE user_id = $1 AND restaurant_id IS NOT NULL AND restaurant_id NOT IN (SELECT id FROM restaurants WHERE city = $2)", [userId, input.city]);

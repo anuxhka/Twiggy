@@ -120,6 +120,9 @@ CREATE TABLE IF NOT EXISTS order_events (
   PRIMARY KEY (order_id, status)
 );
 
+-- The flat/house part of the address, editable separately from the street the map pin gives.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS address_flat TEXT NOT NULL DEFAULT '';
+
 -- Genie conversations live on the server so the confirmation gate can check
 -- what the user actually said, not what a client claims they said.
 CREATE TABLE IF NOT EXISTS chat_sessions (

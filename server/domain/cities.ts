@@ -1,5 +1,7 @@
-// Twiggy delivers in six cities. Users pick a locality, which gives us real
-// coordinates for the delivery ETA without calling a geocoding service.
+// Twiggy delivers in six cities. People drop a pin on the map; the named localities here are
+// the fallback for profiles without one (the eval endpoint) and for when the geocoder is down.
+import { haversineKm, type Point } from "./eta.js";
+
 export interface Locality {
   name: string;
   lat: number;
@@ -53,10 +55,28 @@ export const CITIES: Record<string, Locality[]> = {
 
 export const CITY_NAMES = Object.keys(CITIES);
 
+/** Twiggy delivers up to this far from a city's centre. */
+export const DELIVERY_RADIUS_KM = 25;
+export const CITY_CENTRES: Record<string, Point> = Object.fromEntries(CITY_NAMES.map((c) => [c, { lat: CITIES[c]![0]!.lat, lng: CITIES[c]![0]!.lng }]));
+
+const nearest = <T>(items: T[], at: (i: T) => Point, p: Point): { item: T; km: number } =>
+  items.map((item) => ({ item, km: haversineKm(at(item), p) })).reduce((a, b) => (b.km < a.km ? b : a));
+
+/** The city a point can be delivered to, or null if Twiggy doesn't reach it. */
+export function nearestCity(p: Point): string | null {
+  const { item, km } = nearest(CITY_NAMES, (c) => CITY_CENTRES[c]!, p);
+  return km <= DELIVERY_RADIUS_KM ? item : null;
+}
+
+export function nearestLocality(city: string, p: Point): Locality {
+  return nearest(CITIES[city]!, (l) => l, p).item;
+}
+
 /** Accepts "bangalore", "BENGALURU", "Bombay"... and returns the canonical name, or null. */
 export function normalizeCity(input: string): string | null {
   const key = input.trim().toLowerCase();
-  const aliases: Record<string, string> = { bangalore: "Bengaluru", bombay: "Mumbai", "new delhi": "Delhi", madras: "Chennai", poona: "Pune" };
+  // __proto__: null = no inherited keys, so a city called "constructor" finds nothing.
+  const aliases: Record<string, string> = { __proto__: null as never, bangalore: "Bengaluru", bombay: "Mumbai", "new delhi": "Delhi", madras: "Chennai", poona: "Pune" };
   if (aliases[key]) return aliases[key];
   return CITY_NAMES.find((c) => c.toLowerCase() === key) ?? null;
 }
