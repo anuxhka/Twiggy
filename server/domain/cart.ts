@@ -3,7 +3,7 @@
 // Every write path runs assertOrderable(), which enforces in code:
 //  - the dish exists and its restaurant is open and delivers to the user's city
 //  - the dish is safe for the user's diet and allergens (guardrails.ts)
-import type { Queryable } from "../db/client.js";
+import type { Db, Queryable } from "../db/client.js";
 import { getDish, type DishRow, type RestaurantRow } from "./catalog.js";
 import { DomainError } from "./errors.js";
 import { etaMinutes } from "./eta.js";
@@ -71,8 +71,20 @@ export async function viewCart(db: Queryable, user: UserProfile) {
 }
 export type CartView = Awaited<ReturnType<typeof viewCart>>;
 
+/**
+ * Locks this user's cart for the rest of the transaction. Every cart write and the
+ * checkout take this lock first, so parallel tool calls (an MCP client may send a
+ * JSON-RPC batch) run one after another instead of interleaving their read-check-write
+ * steps. Without it, two adds could build one cart from two restaurants, or drop a
+ * quantity.
+ */
+export async function lockCart(tx: Queryable, userId: string) {
+  await tx.query("INSERT INTO carts (user_id, restaurant_id, updated_at) VALUES ($1, NULL, now()) ON CONFLICT (user_id) DO NOTHING", [userId]);
+  await tx.query("SELECT user_id FROM carts WHERE user_id = $1 FOR UPDATE", [userId]);
+}
+
 export async function addToCart(
-  db: Queryable,
+  db: Db,
   user: UserProfile,
   input: { dish_id: string; quantity?: number; replace_cart?: boolean },
 ) {
@@ -83,51 +95,53 @@ export async function addToCart(
   const dish = await getDish(db, input.dish_id);
   assertOrderable(user, dish, dish.r);
 
-  const { rows } = await db.query<{ restaurant_id: string | null }>(
-    "SELECT c.restaurant_id FROM carts c WHERE c.user_id = $1 AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.user_id = c.user_id)",
-    [user.id],
-  );
-  const current = rows[0]?.restaurant_id;
-  if (current && current !== dish.restaurant_id) {
-    if (!input.replace_cart)
-      throw new DomainError("CART_CONFLICT",
-        `Your cart has items from another restaurant (${current}). Ask the user, then retry with replace_cart=true to start a new cart.`,
-        { current_restaurant_id: current });
-    await db.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
-  }
-
-  await db.query(
-    `INSERT INTO carts (user_id, restaurant_id, updated_at) VALUES ($1, $2, now())
-     ON CONFLICT (user_id) DO UPDATE SET restaurant_id = EXCLUDED.restaurant_id, updated_at = now()`,
-    [user.id, dish.restaurant_id],
-  );
-  const existing = await db.query<{ quantity: number }>("SELECT quantity FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dish.id]);
-  const newQty = (existing.rows[0]?.quantity ?? 0) + quantity;
-  if (newQty > MAX_QUANTITY_PER_ITEM)
-    throw new DomainError("QUANTITY_LIMIT", `At most ${MAX_QUANTITY_PER_ITEM} of one dish per order`);
-  await db.query(
-    `INSERT INTO cart_items (user_id, dish_id, quantity) VALUES ($1, $2, $3)
-     ON CONFLICT (user_id, dish_id) DO UPDATE SET quantity = EXCLUDED.quantity`,
-    [user.id, dish.id, newQty],
-  );
+  await db.tx(async (tx) => {
+    await lockCart(tx, user.id);
+    // The cart's restaurant is whatever its items come from (not a stored flag).
+    const { rows } = await tx.query<{ restaurant_id: string }>(
+      "SELECT DISTINCT d.restaurant_id FROM cart_items ci JOIN dishes d ON d.id = ci.dish_id WHERE ci.user_id = $1",
+      [user.id],
+    );
+    const current = rows.find((r) => r.restaurant_id !== dish.restaurant_id)?.restaurant_id;
+    if (current) {
+      if (!input.replace_cart)
+        throw new DomainError("CART_CONFLICT",
+          `Your cart has items from another restaurant (${current}). Ask the user, then retry with replace_cart=true to start a new cart.`,
+          { current_restaurant_id: current });
+      await tx.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
+    }
+    await tx.query("UPDATE carts SET restaurant_id = $2, updated_at = now() WHERE user_id = $1", [user.id, dish.restaurant_id]);
+    const existing = await tx.query<{ quantity: number }>("SELECT quantity FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dish.id]);
+    const newQty = (existing.rows[0]?.quantity ?? 0) + quantity;
+    if (newQty > MAX_QUANTITY_PER_ITEM)
+      throw new DomainError("QUANTITY_LIMIT", `At most ${MAX_QUANTITY_PER_ITEM} of one dish per order`);
+    await tx.query(
+      `INSERT INTO cart_items (user_id, dish_id, quantity) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, dish_id) DO UPDATE SET quantity = EXCLUDED.quantity`,
+      [user.id, dish.id, newQty],
+    );
+  });
   return viewCart(db, user);
 }
 
 /** Sets an exact quantity ("make it two"); 0 removes the line ("swap the paneer..."). */
-export async function updateCartItem(db: Queryable, user: UserProfile, input: { dish_id: string; quantity: number }) {
+export async function updateCartItem(db: Db, user: UserProfile, input: { dish_id: string; quantity: number }) {
   const dishId = input.dish_id.trim().toUpperCase();
-  const { rows } = await db.query("SELECT 1 FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dishId]);
-  if (!rows[0]) throw new DomainError("NOT_FOUND", `${dishId} is not in your cart`);
-  if (input.quantity === 0) {
-    await db.query("DELETE FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dishId]);
-  } else {
-    if (!Number.isInteger(input.quantity) || input.quantity < 0 || input.quantity > MAX_QUANTITY_PER_ITEM)
-      throw new DomainError("QUANTITY_LIMIT", `Quantity must be between 0 and ${MAX_QUANTITY_PER_ITEM}`);
-    // Re-check safety: the profile may have changed since the item was added.
-    const dish = await getDish(db, dishId);
-    assertOrderable(user, dish, dish.r);
-    await db.query("UPDATE cart_items SET quantity = $3 WHERE user_id = $1 AND dish_id = $2", [user.id, dishId, input.quantity]);
-  }
+  if (input.quantity !== 0 && (!Number.isInteger(input.quantity) || input.quantity < 0 || input.quantity > MAX_QUANTITY_PER_ITEM))
+    throw new DomainError("QUANTITY_LIMIT", `Quantity must be between 0 and ${MAX_QUANTITY_PER_ITEM}`);
+  await db.tx(async (tx) => {
+    await lockCart(tx, user.id);
+    const { rows } = await tx.query("SELECT 1 FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dishId]);
+    if (!rows[0]) throw new DomainError("NOT_FOUND", `${dishId} is not in your cart`);
+    if (input.quantity === 0) {
+      await tx.query("DELETE FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dishId]);
+    } else {
+      // Re-check safety: the profile may have changed since the item was added.
+      const dish = await getDish(tx, dishId);
+      assertOrderable(user, dish, dish.r);
+      await tx.query("UPDATE cart_items SET quantity = $3 WHERE user_id = $1 AND dish_id = $2", [user.id, dishId, input.quantity]);
+    }
+  });
   return viewCart(db, user);
 }
 
