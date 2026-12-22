@@ -23,7 +23,9 @@ const PREPARE_AFTER_MS = 60_000; // = the cancellation window
 
 /** Milliseconds after placing when each status is reached. */
 export function scheduleMs(prepMinutes: number, travelMinutes: number, speed: number): Record<(typeof LIFECYCLE)[number], number> {
-  const min = (m: number) => (m * 60_000) / speed;
+  // A non-positive or non-numeric speed (bad SIM_SPEED) would make every time Infinity: run in real time instead.
+  const rate = Number.isFinite(speed) && speed > 0 ? speed : 1;
+  const min = (m: number) => (m * 60_000) / rate;
   // The kitchen has already spent the first minute on the order.
   const outForDelivery = PREPARE_AFTER_MS + min(Math.max(prepMinutes - 1, 0.5));
   return {

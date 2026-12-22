@@ -63,6 +63,10 @@ async function run(fn: () => Promise<object>): Promise<CallToolResult> {
   } catch (err) {
     if (err instanceof DomainError)
       return { isError: true, content: [{ type: "text", text: `${err.code}: ${err.message}` }] };
+    // Postgres data exceptions (NUL byte, number too large) mean bad input, not a server fault.
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string" && code.startsWith("22"))
+      return { isError: true, content: [{ type: "text", text: "INVALID_INPUT: an argument has characters or a size Twiggy cannot accept" }] };
     console.error("MCP tool failed", err);
     return { isError: true, content: [{ type: "text", text: "INTERNAL_ERROR: something went wrong on Twiggy's side" }] };
   }
@@ -79,14 +83,14 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     inputSchema: {
       query: z.string().max(100).optional().describe("Dish, cuisine or restaurant keywords, e.g. 'paneer biryani'"),
       cuisine: z.string().max(40).optional().describe("e.g. South Indian, Chinese, Biryani, Desserts, Healthy, Seafood, Street Food, North Indian"),
-      veg_only: z.boolean().optional(),
-      max_price: z.number().int().positive().optional().describe("Max price per dish in rupees"),
-      min_rating: z.number().min(0).max(5).optional(),
+      veg_only: z.boolean().optional().describe("Only vegetarian dishes (no egg, no meat)"),
+      max_price: z.number().int().positive().max(100000).optional().describe("Max price per dish in rupees"),
+      min_rating: z.number().min(0).max(5).optional().describe("Minimum RESTAURANT rating, 0-5 (filters restaurants, not individual dishes)"),
       min_spice: z.number().int().min(0).max(5).optional().describe("0 = not spicy, 5 = very spicy. 'Spicy' is about 3+"),
-      max_spice: z.number().int().min(0).max(5).optional(),
+      max_spice: z.number().int().min(0).max(5).optional().describe("0 = not spicy, 5 = very spicy. 'Not too spicy' is about 2 or less"),
       max_eta_minutes: z.number().int().positive().optional().describe("Only dishes that can arrive within this many minutes"),
-      sort: z.enum(["relevance", "rating", "eta", "price"]).optional(),
-      limit: z.number().int().min(1).max(20).optional(),
+      sort: z.enum(["relevance", "rating", "eta", "price"]).optional().describe("Restaurant order: relevance (default; rating, matches and speed), rating (highest first), eta (fastest first), price (cheapest matching dish first)"),
+      limit: z.number().int().min(1).max(20).optional().describe("Max restaurants to return (default 6)"),
       include_closed: z.boolean().optional().describe("Include closed restaurants (they cannot take orders)"),
     },
     outputSchema: {
@@ -112,7 +116,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     description: "Full menu of one restaurant (e.g. R001). Dishes unsafe for the user are hidden unless include_unsafe is true, in which case they are marked allowed_for_you=false with reasons.",
     inputSchema: {
       restaurant_id: z.string().describe("Restaurant id, e.g. R001"),
-      include_unsafe: z.boolean().optional(),
+      include_unsafe: z.boolean().optional().describe("Also list dishes unsafe for the user's diet/allergens, marked allowed_for_you: false with the reasons. They still cannot be ordered"),
     },
     outputSchema: {
       restaurant,
@@ -142,8 +146,8 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     title: "Change a cart line",
     description: "Sets the exact quantity of a dish already in the cart ('make it two' -> 2). Quantity 0 removes it (use this to swap a dish).",
     inputSchema: {
-      dish_id: z.string(),
-      quantity: z.number().int().min(0).max(20),
+      dish_id: z.string().describe("Id of a dish already in the cart, e.g. D0001"),
+      quantity: z.number().int().min(0).max(20).describe("The new quantity; 0 removes the dish from the cart"),
     },
     outputSchema: cartOut,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -169,7 +173,11 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       items: z.array(z.object({ dish_id: z.string(), name: z.string(), unit_price: z.number(), quantity: z.number(), line_total: z.number() })),
       total: z.number(), currency: z.string(), eta_minutes: z.number().nullable(), deliver_to: z.string(),
       high_value: z.boolean().describe("True above ₹2,000: needs a second confirmation"),
-      over_budget: z.boolean(), budget: z.number(), next_steps: z.array(z.string()),
+      over_budget: z.boolean(), budget: z.number(),
+      safety_checks: z.array(z.object({ label: z.string(), ok: z.boolean() }))
+        .optional() // optional only so older servers stay schema-compatible; this server always sends it
+        .describe("What the server verified for this cart (diet, allergens, open, delivery area, budget); ok=false only for a soft warning such as over budget"),
+      next_steps: z.array(z.string()),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, () => run(() => previewOrder(db, user)));
@@ -191,7 +199,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
   server.registerTool("track_order", {
     title: "Track an order",
     description: "Live status and timeline of an order (PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED). Without order_id, tracks the latest order.",
-    inputSchema: { order_id: z.string().optional() },
+    inputSchema: { order_id: z.string().optional().describe("Order id from place_order; omit for the latest order") },
     outputSchema: orderOut,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, ({ order_id }) => run(() => trackOrder(db, user, order_id)));
@@ -199,7 +207,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
   server.registerTool("cancel_order", {
     title: "Cancel an order",
     description: "Cancels an order that has not started preparing (status PLACED or ACCEPTED). Confirm with the user first.",
-    inputSchema: { order_id: z.string() },
+    inputSchema: { order_id: z.string().trim().min(1).describe("Id of the order to cancel (required; there is no latest-order default)") },
     outputSchema: orderOut,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   }, ({ order_id }) => run(() => cancelOrder(db, user, order_id)));

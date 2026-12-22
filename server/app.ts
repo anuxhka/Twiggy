@@ -11,10 +11,23 @@ import { mcpRouter } from "./http/mcp.js";
 import { chatRouter } from "./http/chat.js";
 import { DomainError } from "./domain/errors.js";
 
+/**
+ * Postgres "data exception" errors (SQLSTATE class 22): a NUL byte in a string,
+ * a number too big for its column. They come from bad input, not a server fault.
+ */
+export function isBadValueError(err: unknown): boolean {
+  const code = (err as { code?: unknown }).code;
+  return typeof code === "string" && /^22/.test(code);
+}
+
 export function createApp(db: Db) {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", 1);
+  // Behind exactly one proxy (Vercel), its X-Forwarded-For gives the client IP the rate
+  // limiters key on. Reached directly, trusting that header would let anyone pick their
+  // IP and dodge the login limiter, so it is off unless configured (TRUST_PROXY=1).
+  const trust = process.env.TRUST_PROXY ?? (process.env.VERCEL ? "1" : "");
+  app.set("trust proxy", /^\d+$/.test(trust) ? Number(trust) : trust || false);
   app.use(express.json({ limit: "100kb" }));
 
   app.get("/api/health", (_req, res) => {
@@ -24,6 +37,10 @@ export function createApp(db: Db) {
   app.use("/api", chatRouter(db));
   app.use("/api", commerceRouter(db));
   app.use(mcpRouter(db));
+  // Unknown API paths get a JSON 404, not the HTML page Express sends by default.
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Not found" });
+  });
 
   // The built React app (npm run build -> public/), with SPA fallback.
   // On Vercel the CDN serves public/ before requests reach Express.
@@ -34,7 +51,16 @@ export function createApp(db: Db) {
   }
 
   // One error handler turns known errors into clean JSON responses.
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    // /mcp speaks JSON-RPC, so a body that isn't JSON gets a JSON-RPC parse error.
+    if (req.path.startsWith("/mcp") && (err as { type?: string }).type === "entity.parse.failed") {
+      res.status(400).json({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error: the body is not valid JSON" }, id: null });
+      return;
+    }
+    if (isBadValueError(err)) {
+      res.status(400).json({ error: "Invalid input: a value has characters or a size the server cannot store" });
+      return;
+    }
     if (err instanceof ZodError) {
       res.status(400).json({ error: "Invalid input", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
       return;
