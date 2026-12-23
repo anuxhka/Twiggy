@@ -26,3 +26,31 @@ describe("grounding check: dishes Twiggy doesn't sell", () => {
     expect(check(text)).toEqual([]);
   });
 });
+
+// Round 2 (23 Dec): misses and false flags found by testing against the real dataset.
+const restaurantNames: string[] = JSON.parse(readFileSync(new URL("../data/restaurants.json", import.meta.url), "utf8")).map((r: { name: string }) => r.name);
+const full = (text: string) => findUngroundedDishes(text, dishNames, restaurantNames);
+
+describe("grounding check: invented dishes it used to miss", () => {
+  it.each([
+    "How about Gobi Manchurian?", "Try the Dragon Chicken!", "Chicken 65 is popular here.", "Get a Chicken Lollipop.",
+    "A Plain Dosa would be light.", "Dal Tadka with Jeera Rice?", "Add a Mango Lassi?", "And a Masala Chai to finish.",
+    "Paneer Tikka is a great starter.", "Ghee Roast Dosa is their best.",
+  ])("flags: %s", (text) => {
+    expect(full(text)).not.toEqual([]);
+  });
+});
+
+describe("grounding check: correct replies it used to flag", () => {
+  it.each([
+    "Masala Dosa\nIdli Sambar\nMedu Vada",
+    "Twiggy doesn't sell pizza or burgers, but we have Pav Bhaji.",
+    "That will be a piece of cake!",
+    "Sorry, there's no sushi on Twiggy.",
+    "I couldn't find any chicken biryani. Would you like some North Indian Butter Chicken (₹286) instead?",
+    "Order from Biryani Express 31: Gulab Jamun.",
+    "I'd suggest the Jeera Rice (Regular) from Tadka Cafe 73, or the Chole Bhature (Large).",
+  ])("accepts: %j", (text) => {
+    expect(full(text)).toEqual([]);
+  });
+});
