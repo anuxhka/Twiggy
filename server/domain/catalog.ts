@@ -48,12 +48,13 @@ const STOPWORDS = new Set([
   "best", "top", "popular", "great", "delicious", "yummy", "minutes", "minute", "mins", "min", "hour", "hours",
   "deliver", "delivered", "delivery", "arrive", "arrives", "more", "less", "than", "very", "really", "just", "also", "only", "one",
   "plate", "portion", "cheap", "cheapest", "budget", "price", "cost", "max", "maximum", "upto", "within", "about",
-  "what", "which", "who", "how", "then", "bengaluru", "bangalore", "mumbai", "bombay", "delhi", "hyderabad", "chennai", "pune",
+  "what", "which", "who", "how", "then", "spice", "spices", "house", "home", "place", "restaurant", "restaurants", "bengaluru", "bangalore", "mumbai", "bombay", "delhi", "hyderabad", "chennai", "pune",
 ]);
 
-/** "biryanis" -> "biryani", "curries" -> "curry", "eggs" -> "egg"; "express" stays. */
-const singular = (w: string) =>
-  w.length > 3 && w.endsWith("ies") ? `${w.slice(0, -3)}y` : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w;
+/** "biryanis" -> "biryani", "eggs" -> "egg", "brownies" -> "brownie"; "express" stays. */
+const singular = (w: string) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+/** The spellings a word may have on the menu: "curries" arrives as "currie" and is sold as "curry". */
+const spellings = (w: string) => (w.endsWith("ie") ? [w, `${w.slice(0, -2)}y`] : [w]);
 
 /** "Order 10 paneer biryanis please" -> ["paneer", "biryani"] */
 export function keywords(query: string): string[] {
@@ -111,12 +112,19 @@ async function classify(db: Queryable, words: string[]) {
   const has = (list: string[], w: string) => list.some((x) => x === w || (w.length >= 4 && x.startsWith(w)));
   const kept: Keyword[] = [];
   const ignored: string[] = [];
-  for (const w of words) {
-    if (has(v.dish, w)) kept.push({ word: w, field: "dish" });
-    else if (has(v.cuisine, w)) kept.push({ word: w, field: "cuisine" });
-    else if (has(v.restaurant, w)) kept.push({ word: w, field: "restaurant" });
-    else ignored.push(w);
+  for (const word of words) {
+    const on = (list: string[]) => spellings(word).find((w) => has(list, w));
+    const dish = on(v.dish), cuisine = on(v.cuisine), restaurant = on(v.restaurant);
+    if (dish) kept.push({ word: dish, field: "dish" });
+    else if (cuisine) kept.push({ word: cuisine, field: "cuisine" });
+    else if (restaurant) kept.push({ word: restaurant, field: "restaurant" });
+    else ignored.push(word);
   }
+  // One word of a restaurant's name ("junction", "green") narrows the search only when
+  // there is nothing else to go on. Beside a dish or cuisine it is more likely an ordinary
+  // word, and requiring it emptied the results. (Full names are matched before this.)
+  const food = kept.filter((k) => k.field !== "restaurant");
+  if (food.length && food.length < kept.length) return { kept: food, ignored: [...ignored, ...kept.filter((k) => k.field === "restaurant").map((k) => k.word)] };
   return { kept, ignored };
 }
 
@@ -144,9 +152,11 @@ async function namedRestaurants(db: Queryable, query: string) {
     if (at < 0) continue;
     const sameName = restaurantNames.filter((x) => short.every((w, i) => x.words[i] === w));
     const number = tokens[at + short.length] ?? "";
+    // "Chaat Hub 2 plates of dosa": the number is how many, not part of the name.
+    const counts = /^(?:plates?|portions?|pieces?|pcs|x|nos?|servings?|people|persons?|orders?|items?|of|times|qty)$/.test(tokens[at + short.length + 1] ?? "");
     // A different number ("Dosa House 99") is a restaurant Twiggy doesn't have. Say so,
     // instead of quietly returning the ones that share its name.
-    if (/^\d+$/.test(number)) return { found: [], rest: without(at, short.length + 1), unknown: { name: [...short, number].join(" "), similar: sameName } };
+    if (/^\d+$/.test(number) && !counts) return { found: [], rest: without(at, short.length + 1), unknown: { name: [...short, number].join(" "), similar: sameName } };
     return { found: sameName, rest: without(at, short.length) };
   }
   return { found: [], rest: query };
@@ -313,6 +323,7 @@ async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters
   };
 }
 
+const NO_NON_VEG = /\b(?:no|not|without|avoid|skip)\s+non[\s-]*veg(?:etarian)?\b|\b(?:no|not|without)\s+nonveg\b/g;
 const NON_VEG = /\bnon[\s-]*veg(?:etarian)?\b|\bnonveg\b/g;
 // "no egg", "without onion", "not too spicy": exclusions the search can't apply.
 const EXCLUSION = /\b(?:no|not|without|minus|except)\s+(?:too\s+|very\s+|any\s+)?([a-z]+)/g;
@@ -332,6 +343,14 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
 
   const ignored: string[] = [];
   let text = named.rest.toLowerCase();
+  // "no non veg" asks for vegetarian food. Checked first, or its "non veg" would ask for meat.
+  if (NO_NON_VEG.test(text)) {
+    f = { ...f, veg_only: true };
+    text = text.replace(NO_NON_VEG, " ");
+  }
+  NO_NON_VEG.lastIndex = 0;
+  // "tea time snacks" is a time of day, not a request for tea.
+  text = text.replace(/\b(?:tea|coffee|snack|lunch|dinner|breakfast)[\s-]*time\b/g, " ");
   // "non veg" is the opposite of "veg": it used to switch the vegetarian filter ON.
   if (NON_VEG.test(text)) {
     f = { ...f, nonveg_only: !f.veg_only };
@@ -348,7 +367,7 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
   // "momos" is on the menu if "momo" is; "fries" is not "Fish Fry".
   const onMenu = (w: string) => v.dish.includes(w) || v.cuisine.includes(w) || (w.endsWith("s") && !w.endsWith("ies") && v.dish.includes(w.slice(0, -1)));
   const tokens = text.replace(/\bice[\s-]*creams?\b/g, " icecream ").split(/[^a-z0-9]+/).filter(Boolean);
-  const notSold = [...new Set(tokens.filter((w) => (NOT_SOLD.has(w) || NOT_SOLD.has(singular(w))) && !onMenu(w)))];
+  const notSold = [...new Set(tokens.filter((w) => [w, singular(w), ...spellings(singular(w))].some((x) => NOT_SOLD.has(x)) && !onMenu(w)))];
   if (notSold.length) lead.push(`Twiggy doesn't sell ${notSold.map((w) => (w === "icecream" ? "ice cream" : w)).join(" or ")} in ${user.city}.`);
   let all = keywords(tokens.filter((w) => !notSold.includes(w)).join(" ")).map((w) => SYNONYMS[w] ?? w);
   // "veg" in a query is a filter, not a word to find in dish names ("veg under 200"

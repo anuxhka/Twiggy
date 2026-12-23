@@ -302,6 +302,10 @@ export async function cancelOrder(db: Db, user: UserProfile, orderId: string) {
   // Cancelling needs an explicit id: "" must never fall back to "your latest order".
   if (!orderId?.trim()) throw new DomainError("NOT_FOUND", "Say which order to cancel (order_id).");
   return db.tx(async (tx) => {
+    // Part of a group order: take the group's row lock first. Two of its orders cancelled
+    // at the same moment would each see the other as still live and leave the group "placed".
+    const { rows: own } = await tx.query<{ group_id: string | null }>("SELECT group_id FROM orders WHERE id = $1 AND user_id = $2", [orderId.trim(), user.id]);
+    if (own[0]?.group_id) await tx.query("SELECT id FROM group_orders WHERE id = $1 FOR UPDATE", [own[0].group_id]);
     const o = await syncOrder(tx, await loadOrder(tx, user, orderId));
     if (o.status === "CANCELLED") throw new DomainError("CANNOT_CANCEL", `Order ${o.id} is already cancelled.`, { status: o.status });
     if (!CANCELLABLE.includes(o.status))
@@ -319,11 +323,12 @@ export async function cancelOrder(db: Db, user: UserProfile, orderId: string) {
 /**
  * Cancels several orders as one (a group order's per-restaurant orders): all of them,
  * or none if any kitchen has already started preparing. Ones already cancelled on their own
- * are skipped. `alsoDo` runs in the same transaction.
+ * are skipped. `first` and `alsoDo` run in the same transaction, before and after.
  */
-export async function cancelOrdersTogether(db: Db, user: UserProfile, orderIds: string[], alsoDo?: (tx: Queryable) => Promise<unknown>) {
+export async function cancelOrdersTogether(db: Db, user: UserProfile, orderIds: string[], alsoDo?: (tx: Queryable) => Promise<unknown>, first?: (tx: Queryable) => Promise<unknown>) {
   if (orderIds.length === 0) throw new DomainError("NOT_FOUND", "There are no orders to cancel.");
   return db.tx(async (tx) => {
+    await first?.(tx); // e.g. the group's row lock, taken before any order row (same order as cancelOrder)
     const all = [];
     for (const id of orderIds) all.push(await syncOrder(tx, await loadOrder(tx, user, id)));
     const orders = all.filter((o) => o.status !== "CANCELLED");

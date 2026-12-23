@@ -59,8 +59,11 @@ export function mcpRouter(db: Db): Router {
  */
 export function dropNullArguments(body: unknown) {
   for (const message of Array.isArray(body) ? body : [body]) {
-    const m = message as { method?: unknown; params?: { arguments?: unknown } } | null;
-    const args = m && typeof m === "object" && m.method === "tools/call" ? m.params?.arguments : null;
+    const m = message as { method?: unknown; params?: { arguments?: unknown } | null } | null;
+    if (!m || typeof m !== "object" || m.method !== "tools/call" || !m.params || typeof m.params !== "object") continue;
+    // No arguments at all, sent as null: view_cart and preview_order take none.
+    if (m.params.arguments === null) m.params.arguments = {};
+    const args = m.params.arguments;
     if (!args || typeof args !== "object" || Array.isArray(args)) continue;
     for (const [key, value] of Object.entries(args)) if (value === null) delete (args as Record<string, unknown>)[key];
   }
