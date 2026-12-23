@@ -57,6 +57,13 @@ export async function viewCart(db: Queryable, user: UserProfile) {
   const total = items.reduce((s, i) => s + i.line_total, 0);
   const prep = Math.max(0, ...lines.map((l) => l.d.prep_minutes));
   const warnings: string[] = [];
+  // The profile or the restaurant may have changed since these were added. Checkout refuses them
+  // either way; saying so here means the user finds out before they try to order.
+  for (const l of lines) {
+    const verdict = checkDish(user, l.d);
+    if (!verdict.allowed) warnings.push(`${verdict.reasons.join("; ")}. Remove it to order.`);
+  }
+  if (r && !r.is_open) warnings.push(`${r.name} is closed right now, so this can't be ordered yet`);
   if (total > user.budget) warnings.push(`Total ₹${total} is above your usual budget of ₹${user.budget}`);
   return {
     restaurant: r ? { id: r.id, name: r.name, is_open: r.is_open } : null,
@@ -103,13 +110,12 @@ export async function addToCart(
       [user.id],
     );
     const current = rows.find((r) => r.restaurant_id !== dish.restaurant_id)?.restaurant_id;
-    if (current) {
-      if (!input.replace_cart)
-        throw new DomainError("CART_CONFLICT",
-          `Your cart has items from another restaurant (${current}). Ask the user, then retry with replace_cart=true to start a new cart.`,
-          { current_restaurant_id: current });
-      await tx.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
-    }
+    if (current && !input.replace_cart)
+      throw new DomainError("CART_CONFLICT",
+        `Your cart has items from another restaurant (${current}). Ask the user, then retry with replace_cart=true to start a new cart.`,
+        { current_restaurant_id: current });
+    // replace_cart starts a new cart, whichever restaurant the old items came from.
+    if (input.replace_cart) await tx.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
     await tx.query("UPDATE carts SET restaurant_id = $2, updated_at = now() WHERE user_id = $1", [user.id, dish.restaurant_id]);
     const existing = await tx.query<{ quantity: number }>("SELECT quantity FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dish.id]);
     const newQty = (existing.rows[0]?.quantity ?? 0) + quantity;
