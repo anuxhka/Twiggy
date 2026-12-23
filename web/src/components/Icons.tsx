@@ -27,6 +27,8 @@ export const ArrowLeftIcon = make(<path d="M19 12H5M11 18l-6-6 6-6" />);
 export const ArrowUpIcon = make(<path d="M12 19V5M6 11l6-6 6 6" />);
 export const ChevronDownIcon = make(<path d="M6 9.5l6 6 6-6" />);
 export const XIcon = make(<path d="M6 6l12 12M18 6L6 18" />);
+export const CopyIcon = make(<><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5" /><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5" /></>);
+export const TrashIcon = make(<><path d="M4.5 6.5h15M9.5 6.5V5A1.5 1.5 0 0 1 11 3.5h2A1.5 1.5 0 0 1 14.5 5v1.5M6.5 6.5l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12" /><path d="M10 10.5v6M14 10.5v6" /></>);
 export const MinusIcon = make(<path d="M5 12h14" />);
 export const SearchIcon = make(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>);
 export const MapPinIcon = make(<><path d="M12 21s-7-6.1-7-11.3a7 7 0 0 1 14 0C19 14.9 12 21 12 21Z" /><circle cx="12" cy="9.7" r="2.5" /></>);
