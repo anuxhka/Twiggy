@@ -1,15 +1,16 @@
 // Shows how to use Twiggy from any MCP client with a personal token.
 import { useState } from "react";
 import { api } from "../api";
+import { primary } from "./ui";
 
 function Snippet({ title, code }: { title: string; code: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="mt-4">
+    <div className="mt-7">
       <div className="flex items-center justify-between text-sm font-medium">
         {title}
         <button type="button" className="text-xs text-brand-700 underline"
-          onClick={() => navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
+          onClick={() => navigator.clipboard?.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -35,18 +36,18 @@ export function ConnectScreen() {
 
   return (
     <div className="h-full overflow-y-auto px-4 py-6">
-      <div className="mx-auto max-w-2xl rounded-2xl border border-stone-200 bg-white p-6">
-        <h1 className="text-xl font-semibold">Order from any AI assistant</h1>
+      <div className="mx-auto max-w-2xl">
+        <h1 className="text-2xl font-semibold tracking-tight">Order from any AI assistant</h1>
         <p className="mt-1 text-sm text-stone-600">
           Twiggy is a remote MCP server at <code className="rounded bg-stone-100 px-1">{endpoint}</code>. Connect Claude Desktop, Cursor or MCP Inspector
           with a personal token. Your diet, allergies and the confirm-before-ordering rule apply there too.
         </p>
-        <button onClick={create} className="mt-4 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">
+        <button onClick={create} className={`mt-5 h-11 px-5 ${primary}`}>
           {token ? "Create another token" : "Create MCP token"}
         </button>
         {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
         {token && (
-          <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+          <div className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
             <div className="font-medium">Your token (shown once, valid 30 days)</div>
             <code className="mt-1 block break-all text-xs">{token}</code>
           </div>
@@ -55,7 +56,7 @@ export function ConnectScreen() {
         <Snippet title="Claude Desktop: claude_desktop_config.json (via mcp-remote)" code={JSON.stringify({
           mcpServers: { twiggy: { command: "npx", args: ["-y", "mcp-remote", endpoint, "--header", `Authorization: Bearer ${t}`] } },
         }, null, 2)} />
-        <Snippet title="MCP Inspector" code={`npx @modelcontextprotocol/inspector\n# Transport: Streamable HTTP · URL: ${endpoint}\n# Authentication > Header: Authorization = Bearer ${t}`} />
+        <Snippet title="MCP Inspector" code={`npx @modelcontextprotocol/inspector\n# Transport: Streamable HTTP\n# URL: ${endpoint}\n# Authentication > Header: Authorization = Bearer ${t}`} />
       </div>
     </div>
   );
