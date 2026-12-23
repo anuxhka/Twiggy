@@ -30,6 +30,7 @@ export function mcpRouter(db: Db): Router {
   });
 
   r.post("/mcp", requireUser(db), async (req: Request, res: Response) => {
+    acceptJsonAndEventStream(req);
     const server = createMcpServer(db, req.user!);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
@@ -48,4 +49,26 @@ export function mcpRouter(db: Db): Router {
   r.delete("/mcp", notAllowed);
 
   return r;
+}
+
+/**
+ * The SDK transport answers 406 unless a POST's Accept header lists both
+ * application/json and text/event-stream, as the MCP spec asks clients to send. This
+ * server always replies with plain JSON (enableJsonResponse), never a stream, so a
+ * simple client that sends only "Accept: application/json", a wildcard, or no Accept
+ * at all can be served fine: add whichever of the two types is missing before the
+ * transport checks. The transport reads headers from req.headers and, for some
+ * lookups, req.rawHeaders, so both are updated.
+ */
+function acceptJsonAndEventStream(req: Request) {
+  const current = req.headers.accept ?? "";
+  const missing = ["application/json", "text/event-stream"].filter((t) => !current.includes(t));
+  if (missing.length === 0) return;
+  const value = [current, ...missing].filter(Boolean).join(", ");
+  req.headers.accept = value;
+  const raw = req.rawHeaders;
+  for (let i = raw.length - 2; i >= 0; i -= 2) {
+    if (raw[i]!.toLowerCase() === "accept") raw.splice(i, 2);
+  }
+  raw.push("Accept", value);
 }
