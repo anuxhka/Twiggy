@@ -46,9 +46,10 @@ const timelineEntry = z.object({ status: z.string(), at: z.string(), reached: z.
 const orderOut = {
   order_id: z.string(), status: z.string(), restaurant: z.object({ id: z.string(), name: z.string() }),
   items: z.array(z.object({ dish_id: z.string(), name: z.string(), unit_price: z.number(), quantity: z.number() })),
-  total: z.number(), deliver_to: z.string(), placed_at: z.string(), eta_minutes: z.number(),
-  estimated_delivery_at: z.string().nullable(), minutes_remaining: z.number(), simulation_speed: z.number(),
+  total: z.number(), deliver_to: z.string(), placed_at: z.string(), eta_minutes: z.number().describe("Delivery time to tell the user"),
+  estimated_delivery_at: z.string().nullable(), minutes_remaining: z.number().describe("On this demo's sped-up clock (simulation_speed), so shorter than eta_minutes"), simulation_speed: z.number(),
   timeline: z.array(timelineEntry), can_cancel: z.boolean(),
+  group_id: z.string().nullable().describe("Set when this order is one restaurant's part of a group order"),
 };
 
 // ---------- helpers ----------
@@ -83,8 +84,8 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       "Search open restaurants in the user's city. Dish filters apply to each restaurant's menu, and dishes that break the user's diet or allergens are always excluded. " +
       "Returns restaurants with their best matching dishes and delivery ETA (prep + travel to the user's address).",
     inputSchema: {
-      query: z.string().max(100).optional().describe("Dish, cuisine or restaurant keywords, e.g. 'paneer biryani'"),
-      cuisine: z.string().max(40).optional().describe("e.g. South Indian, Chinese, Biryani, Desserts, Healthy, Seafood, Street Food, North Indian"),
+      query: z.string().max(100).optional().describe("Dish, cuisine or restaurant name, e.g. 'paneer biryani', 'Dosa House 41' or 'paneer from Dosa House 41'"),
+      cuisine: z.string().max(40).optional().describe("The RESTAURANT's cuisine, e.g. South Indian, Chinese, Biryani, Desserts, Healthy, Seafood, Street Food, North Indian. Its menu can include other dishes, so check the dish itself"),
       veg_only: z.boolean().optional().describe("Only vegetarian dishes (no egg, no meat)"),
       max_price: z.number().int().positive().max(100000).optional().describe("Max price per dish in rupees"),
       min_rating: z.number().min(0).max(5).optional().describe("Minimum RESTAURANT rating, 0-5 (filters restaurants, not individual dishes)"),
@@ -97,8 +98,8 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     },
     outputSchema: {
       city: z.string(),
-      applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()) }),
-      ignored_keywords: z.array(z.string()).optional().describe("Query words that match nothing on Twiggy and were ignored"),
+      applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()), usual_budget: z.number() }),
+      ignored_keywords: z.array(z.string()).optional().describe("Query words that match nothing on Twiggy and were ignored, and exclusions such as 'no egg' that search can't apply (check each dish's allergens yourself)"),
       total_restaurants: z.number(),
       results: z.array(z.object({
         restaurant, eta_minutes: z.number(), min_price: z.number(), matching_dish_count: z.number(),
@@ -106,6 +107,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       })),
       when_nothing_matches: z.object({
         note: z.string(),
+        blocked_for_your_profile: z.object({ dish_count: z.number(), reasons: z.array(z.string()) }).optional().describe("Twiggy sells what was asked for, but every match is unsafe for this user"),
         closest_dishes: z.array(dish.extend({ restaurant: z.object({ id: z.string(), name: z.string(), cuisine: z.string() }) })),
         cuisines_in_your_city: z.array(z.string()),
       }).optional().describe("Only when nothing matched: the closest safe options and the city's cuisines"),
@@ -134,11 +136,11 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     title: "Add a dish to the cart",
     description:
       "Adds quantity of a dish (e.g. D0001) to the cart. Refused with an error if the dish conflicts with the user's allergens or diet, " +
-      "if the restaurant is closed or in another city. A cart holds one restaurant: to switch, ask the user, then pass replace_cart=true.",
+      "if the restaurant is closed or in another city. A cart holds one restaurant: to switch, ask the user, then pass replace_cart=true (this empties the cart first).",
     inputSchema: {
       dish_id: z.string().describe("Dish id, e.g. D0001"),
       quantity: z.number().int().min(1).max(20).optional().describe("How many to add (default 1)"),
-      replace_cart: z.boolean().optional().describe("Empty a cart from another restaurant first"),
+      replace_cart: z.boolean().optional().describe("Start a new cart: everything already in the cart is removed first, whichever restaurant it is from"),
     },
     outputSchema: cartOut,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -172,7 +174,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     outputSchema: {
       confirmation_id: z.string(), expires_at: z.string(), expires_in_seconds: z.number(),
       restaurant: z.object({ id: z.string(), name: z.string(), is_open: z.boolean() }).nullable(),
-      items: z.array(z.object({ dish_id: z.string(), name: z.string(), unit_price: z.number(), quantity: z.number(), line_total: z.number() })),
+      items: z.array(z.object({ dish_id: z.string(), name: z.string(), unit_price: z.number(), quantity: z.number(), line_total: z.number(), spice_level: z.number(), allergens: z.array(z.string()) })),
       total: z.number(), currency: z.string(), eta_minutes: z.number().nullable(), deliver_to: z.string(),
       high_value: z.boolean().describe("True above ₹2,000: needs a second confirmation"),
       over_budget: z.boolean(), budget: z.number(),
@@ -192,7 +194,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       "If the preview had high_value=true, the user must confirm the amount a second time and you pass acknowledge_total equal to the total.",
     inputSchema: {
       confirmation_id: z.string().describe("From preview_order"),
-      acknowledge_total: z.number().int().optional().describe("Only for high-value orders: the exact total the user re-confirmed"),
+      acknowledge_total: z.number().int().optional().describe("Required above ₹2,000: the exact total the user re-confirmed. Not looked at for smaller orders"),
     },
     outputSchema: orderOut,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -216,7 +218,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
 
   server.registerTool("get_profile", {
     title: "Get the user's profile and order history",
-    description: "The user's diet, allergens, budget, delivery address and recent orders (use for 'the usual' suggestions).",
+    description: "The user's diet, allergens, budget, delivery address and their own recent orders (use for 'the usual' suggestions; group orders are left out, because they include friends' dishes).",
     inputSchema: {},
     outputSchema: {
       name: z.string(), diet: z.string(), allergens: z.array(z.string()), budget: z.number(), city: z.string(), deliver_to: z.string(),
@@ -228,7 +230,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, () => run(async () => ({
     name: user.name, diet: user.diet, allergens: user.allergens, budget: user.budget, city: user.city, deliver_to: user.address.line,
-    recent_orders: (await listOrders(db, user, 5)).map((o) => ({
+    recent_orders: (await listOrders(db, user, 5, { ownOnly: true })).map((o) => ({
       order_id: o.order_id, placed_at: o.placed_at, status: o.status, restaurant: o.restaurant, total: o.total,
       items: o.items.map(({ dish_id, name, quantity }) => ({ dish_id, name, quantity })),
     })),

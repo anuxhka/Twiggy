@@ -29,6 +29,8 @@ export interface SearchFilters {
   max_spice?: number;
   max_eta_minutes?: number;
   include_closed?: boolean;
+  /** Internal: set when the query says "non veg". Not part of the public filters. */
+  nonveg_only?: boolean;
   sort?: "relevance" | "rating" | "eta" | "price";
   limit?: number;
 }
@@ -37,7 +39,21 @@ const STOPWORDS = new Set([
   "a", "an", "the", "some", "something", "me", "my", "i", "want", "get", "order", "please", "food", "dish", "dishes",
   "meal", "for", "with", "and", "or", "of", "to", "from", "under", "below", "any", "good", "nice", "tasty",
   "office", "team", "people", "friends", "family", "us", "two", "three", "four", "five", "ten", "rs", "inr", "rupees",
+  // Everyday words. Left in, "in" demanded an Indian cuisine, "no" Noodles, "do" a Dosa,
+  // "but" Butter, "up" Upma and "so" South, and the search came back empty.
+  "in", "on", "at", "is", "it", "its", "no", "not", "do", "does", "did", "but", "up", "so", "be", "by", "as", "if", "am", "are", "was",
+  "that", "this", "these", "those", "can", "could", "would", "will", "shall", "should", "you", "your", "we", "our", "have", "has", "had",
+  "here", "there", "near", "nearby", "around", "now", "today", "tonight", "quick", "quickly", "fast", "asap", "soon",
+  "hungry", "eat", "eating", "craving", "like", "love", "need", "give", "show", "find", "search", "looking", "look",
+  "best", "top", "popular", "great", "delicious", "yummy", "minutes", "minute", "mins", "min", "hour", "hours",
+  "deliver", "delivered", "delivery", "arrive", "arrives", "more", "less", "than", "very", "really", "just", "also", "only", "one",
+  "plate", "portion", "cheap", "cheapest", "budget", "price", "cost", "max", "maximum", "upto", "within", "about",
+  "what", "which", "who", "how", "then", "bengaluru", "bangalore", "mumbai", "bombay", "delhi", "hyderabad", "chennai", "pune",
 ]);
+
+/** "biryanis" -> "biryani", "curries" -> "curry", "eggs" -> "egg"; "express" stays. */
+const singular = (w: string) =>
+  w.length > 3 && w.endsWith("ies") ? `${w.slice(0, -3)}y` : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w;
 
 /** "Order 10 paneer biryanis please" -> ["paneer", "biryani"] */
 export function keywords(query: string): string[] {
@@ -45,8 +61,21 @@ export function keywords(query: string): string[] {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length > 1 && !STOPWORDS.has(w) && !/^\d+$/.test(w))
-    .map((w) => (w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w));
+    .map(singular);
 }
+
+/**
+ * Food people ask for that no Twiggy restaurant sells. A query for one of these must say
+ * so: treated as an unknown word it was ignored, and the whole catalogue came back as if
+ * it matched. (Checked against the real menu words first, so a dish that is added later wins.)
+ */
+export const NOT_SOLD = new Set([
+  "pizza", "burger", "pasta", "sandwich", "wrap", "momo", "kebab", "kabab", "cake", "pastry", "shawarma", "taco", "sushi", "fries",
+  "naan", "roti", "chapati", "kulcha", "lassi", "chai", "tea", "coffee", "juice", "shake", "milkshake", "smoothie", "icecream",
+  "samosa", "pakora", "pakoda", "uttapam", "poha", "pongal", "kheer", "jalebi", "halwa", "kulfi", "falooda", "ladoo", "laddu", "barfi",
+  "kofta", "korma", "pulao", "haleem", "nihari", "soup", "omelette", "omelet", "maggi", "frankie", "waffle", "pancake", "donut",
+  "doughnut", "steak", "lasagna", "ramen", "dimsum", "pepperoni", "margherita", "cutlet", "tandoori", "nachos", "hotdog", "falafel",
+]);
 
 /** A search keyword and the one field it is matched against. */
 export type Keyword = { word: string; field: "dish" | "cuisine" | "restaurant" };
@@ -78,7 +107,8 @@ async function catalogueWords(db: Queryable) {
  */
 async function classify(db: Queryable, words: string[]) {
   const v = await catalogueWords(db);
-  const has = (list: string[], w: string) => list.some((x) => x.startsWith(w));
+  // A short word must be the whole word ("pav", "dal"); longer ones may be its start ("noodle" -> "noodles").
+  const has = (list: string[], w: string) => list.some((x) => x === w || (w.length >= 4 && x.startsWith(w)));
   const kept: Keyword[] = [];
   const ignored: string[] = [];
   for (const w of words) {
@@ -88,6 +118,38 @@ async function classify(db: Queryable, words: string[]) {
     else ignored.push(w);
   }
   return { kept, ignored };
+}
+
+/** Restaurants are all called "<two words> <number>" ("Dosa House 41"), loaded once. */
+let restaurantNames: { id: string; name: string; city: string; is_open: boolean; words: string[] }[] | null = null;
+
+/**
+ * Restaurants the query names, and the query without that name. "paneer from Dosa House 41"
+ * -> [Dosa House 41], "paneer from". Without this, "dosa" was looked for in dish names, so
+ * asking for a restaurant by name found nothing. The number may be left out ("Dosa House").
+ */
+async function namedRestaurants(db: Queryable, query: string) {
+  restaurantNames ??= (await db.query<{ id: string; name: string; city: string; is_open: boolean }>("SELECT id, name, city, is_open FROM restaurants")).rows
+    .map((r) => ({ ...r, words: r.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean) }));
+  const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const startOf = (words: string[]) => tokens.findIndex((_, i) => words.every((w, k) => tokens[i + k] === w));
+  const without = (at: number, length: number) => [...tokens.slice(0, at), ...tokens.slice(at + length)].join(" ");
+  for (const r of restaurantNames) {
+    const at = startOf(r.words);
+    if (at >= 0) return { found: [r], rest: without(at, r.words.length) };
+  }
+  for (const r of restaurantNames) {
+    const short = r.words.filter((w) => !/^\d+$/.test(w));
+    const at = short.length > 1 ? startOf(short) : -1;
+    if (at < 0) continue;
+    const sameName = restaurantNames.filter((x) => short.every((w, i) => x.words[i] === w));
+    const number = tokens[at + short.length] ?? "";
+    // A different number ("Dosa House 99") is a restaurant Twiggy doesn't have. Say so,
+    // instead of quietly returning the ones that share its name.
+    if (/^\d+$/.test(number)) return { found: [], rest: without(at, short.length + 1), unknown: { name: [...short, number].join(" "), similar: sameName } };
+    return { found: sameName, rest: without(at, short.length) };
+  }
+  return { found: [], rest: query };
 }
 
 /** Names are merchant text too: an instruction-like name is replaced with a neutral one. */
@@ -134,7 +196,7 @@ export function publicRestaurant(r: RestaurantRow, user: UserProfile) {
  * Dish rows in the user's city matching the filters. With anyKeyword, a dish
  * needs only one keyword (used for "closest matches"); otherwise all of them.
  */
-async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, words: Keyword[], anyKeyword = false) {
+async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, words: Keyword[], anyKeyword = false, restaurantIds: string[] = []) {
   const params: unknown[] = [user.city];
   const where = ["r.city = $1"];
   const add = (sql: string, value: unknown) => {
@@ -142,9 +204,11 @@ async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, w
     return sql.replace("?", `$${params.length}`);
   };
   if (!f.include_closed) where.push("r.is_open");
+  if (restaurantIds.length) where.push(add("r.id = ANY(?)", restaurantIds));
   // Escape LIKE wildcards so "%" or "_" in the input is matched literally, not as "anything".
   if (f.cuisine) where.push(add("r.cuisine ILIKE ? ESCAPE '\\'", `%${f.cuisine.trim().replace(/[\\%_]/g, "\\$&")}%`));
   if (f.veg_only) where.push("d.veg_type = 'veg'");
+  if (f.nonveg_only) where.push("d.veg_type = 'nonveg'");
   if (f.max_price != null) where.push(add("d.price <= ?", f.max_price));
   if (f.min_rating != null) where.push(add("r.rating >= ?", f.min_rating));
   if (f.min_spice != null) where.push(add("d.spice_level >= ?", f.min_spice));
@@ -162,24 +226,86 @@ async function queryDishes(db: Queryable, user: UserProfile, f: SearchFilters, w
   return rows;
 }
 
+/** Why a search came back empty, as far as the search itself could tell. */
+interface EmptyReason {
+  /** A restaurant the query named, if it is in this city (the search was limited to it). */
+  restaurants: { id: string; name: string }[];
+  /** Matches this user must not eat. */
+  blocked: DishRow[];
+  /** Safe matches that can't arrive within max_eta_minutes. */
+  tooSlow: { count: number; fastest: number };
+  /** Said first: the named restaurant is elsewhere, closed or unknown; or the food isn't sold at all. */
+  lead: string[];
+}
+
 /**
- * When a search finds nothing, say what IS available: the closest safe dishes
+ * When a search finds nothing, say why and what IS available: the closest safe dishes
  * (any keyword, same cuisine, ignoring price/spice/ETA limits) and the city's
  * cuisines. One honest answer instead of the agent retrying search after search.
  */
-async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters, words: Keyword[]) {
-  const relaxed: SearchFilters = { cuisine: f.cuisine, veg_only: f.veg_only };
-  let rows = await queryDishes(db, user, relaxed, words, true);
-  if (rows.length === 0 && f.cuisine) rows = await queryDishes(db, user, { veg_only: f.veg_only }, words, true);
-  const safe = rows.filter((r) => checkDish(user, r).allowed);
+async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters, words: Keyword[], why: EmptyReason) {
+  const relaxed: SearchFilters = { cuisine: f.cuisine, veg_only: f.veg_only, nonveg_only: f.nonveg_only };
+  const ids = why.restaurants.map((r) => r.id);
+  const safeOf = async (filters: SearchFilters, within: string[], anyWord: boolean) =>
+    (await queryDishes(db, user, filters, words, anyWord, within)).filter((r) => checkDish(user, r).allowed);
+  // Closest first: every word before any word ("masala dosa" elsewhere beats "Crab Masala"
+  // here), the named restaurant before the rest of the city, the asked cuisine before any.
+  const noCuisine: SearchFilters = { veg_only: f.veg_only, nonveg_only: f.nonveg_only };
+  const tries: [SearchFilters, string[], boolean][] = [
+    ...(ids.length ? [[relaxed, ids, false] as [SearchFilters, string[], boolean]] : []),
+    [relaxed, [], false],
+    ...(ids.length ? [[relaxed, ids, true] as [SearchFilters, string[], boolean]] : []),
+    [relaxed, [], true],
+    ...(f.cuisine ? [[noCuisine, [], true] as [SearchFilters, string[], boolean]] : []),
+  ];
+  let safe: Awaited<ReturnType<typeof safeOf>> = [];
+  let leftRestaurant = false;
+  for (const [filters, within, anyWord] of tries) {
+    safe = await safeOf(filters, within, anyWord);
+    leftRestaurant = ids.length > 0 && within.length === 0;
+    if (safe.length) break;
+  }
+  if (safe.length === 0) leftRestaurant = false;
   safe.sort((a, b) => (f.max_price != null ? a.price - b.price : b.rating - a.rating));
   const { rows: cuisines } = await db.query<{ cuisine: string }>(
     "SELECT DISTINCT cuisine FROM restaurants WHERE city = $1 AND is_open ORDER BY cuisine",
     [user.city],
   );
+  const closest = safe.slice(0, 5);
+
+  // Say what the options below don't meet, so "a dessert under 150" isn't answered with a dosa at ₹184.
+  const missed = [
+    ...(f.cuisine && closest.some((d) => !d.r.cuisine.toLowerCase().includes(f.cuisine!.trim().toLowerCase())) ? [`the ${f.cuisine.trim()} cuisine`] : []),
+    ...(f.max_price != null && closest.some((d) => d.price > f.max_price!) ? [`the ₹${f.max_price} limit`] : []),
+    ...(f.min_rating != null && closest.some((d) => d.r.rating < f.min_rating!) ? [`the ${f.min_rating}+ rating`] : []),
+    ...(closest.some((d) => (f.min_spice != null && d.spice_level < f.min_spice) || (f.max_spice != null && d.spice_level > f.max_spice)) ? ["the spice level"] : []),
+    ...(f.max_eta_minutes != null && closest.some((d) => etaMinutes(d.prep_minutes, d.r, user.address) > f.max_eta_minutes!) ? [`the ${f.max_eta_minutes} minute limit`] : []),
+  ];
+  // Sizes of one dish ("Prawn Curry (Combo)", "(Large)") share one reason.
+  const reasons = [...new Set(why.blocked.flatMap((d) => checkDish(user, { ...d, name: d.name.replace(/ \([^)]*\)$/, "") }).reasons))].slice(0, 3);
+
+  const said = [...why.lead];
+  if (why.tooSlow.count) {
+    // Safe matches exist: the time limit is the reason, not the user's profile.
+    said.push(`${why.tooSlow.count} safe match${why.tooSlow.count === 1 ? "" : "es"} can't arrive within ${f.max_eta_minutes} minutes; the fastest takes about ${why.tooSlow.fastest}.`);
+  } else if (why.blocked.length) {
+    said.push(`Twiggy does sell this here (${why.blocked.length} dish${why.blocked.length === 1 ? "" : "es"}), but none is safe for this user: ${reasons.join("; ")}. Tell them that is the reason, not that it isn't available.`);
+  } else if (said.length === 0) {
+    // Is it only that the places selling it are closed?
+    const shut = f.include_closed ? [] : await queryDishes(db, user, { ...f, include_closed: true }, words, false, ids);
+    const shutNames = [...new Set(shut.filter((r) => checkDish(user, r).allowed).map((r) => r.r.name))].slice(0, 3);
+    if (shutNames.length) said.push(`The places that sell this are closed right now (${shutNames.join(", ")}).`);
+    else if (why.restaurants.length) said.push(`${why.restaurants.map((r) => r.name).join(" / ")} has nothing that matches.`);
+    else said.push("Nothing matched every filter: tell the user what was not found.");
+  }
+  said.push(
+    closest.length === 0 ? "There is no close alternative; ask what else they'd like."
+      : `These are the closest safe options${leftRestaurant ? ", from other restaurants" : ""}${missed.length ? `, but not all of them meet ${missed.join(" and ")}: say so if you offer one` : ""}. Offer them rather than searching again with small variations.`,
+  );
   return {
-    note: "Nothing matched every filter. These are the closest safe options; tell the user what was not found and offer these, rather than searching again with small variations.",
-    closest_dishes: safe.slice(0, 5).map((d) => ({
+    note: said.join(" "),
+    ...(why.blocked.length && !why.tooSlow.count ? { blocked_for_your_profile: { dish_count: why.blocked.length, reasons } } : {}),
+    closest_dishes: closest.map((d) => ({
       ...publicDish(d, user, d.r),
       restaurant: { id: d.r.id, name: d.r.name, cuisine: d.r.cuisine },
     })),
@@ -187,51 +313,112 @@ async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters
   };
 }
 
+const NON_VEG = /\bnon[\s-]*veg(?:etarian)?\b|\bnonveg\b/g;
+// "no egg", "without onion", "not too spicy": exclusions the search can't apply.
+const EXCLUSION = /\b(?:no|not|without|minus|except)\s+(?:too\s+|very\s+|any\s+)?([a-z]+)/g;
+const titleCase = (s: string) => s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
 export async function searchRestaurants(db: Queryable, user: UserProfile, f: SearchFilters) {
-  // Words that appear nowhere in the catalogue ("light", "lunch", "office") would
-  // only force zero results, so they are ignored and reported back.
-  let all = f.query ? keywords(f.query).map((w) => SYNONYMS[w] ?? w) : [];
+  f = { ...f, nonveg_only: undefined }; // internal: only the query text can set it
+  const named = f.query ? await namedRestaurants(db, f.query) : { found: [], rest: "" };
+  const here = named.found.filter((r) => r.city === user.city);
+  const similarHere = (named.unknown?.similar ?? []).filter((r) => r.city === user.city && (f.include_closed || r.is_open));
+  const lead: string[] = [];
+  if (named.unknown)
+    lead.push(`There is no ${titleCase(named.unknown.name)} on Twiggy.${similarHere.length ? ` Similar names here: ${similarHere.map((r) => r.name).join(", ")}.` : ""}`);
+  // In another city it can't be ordered from; closed is only a reason if closed ones were left out.
+  else if (named.found.length && here.length === 0) lead.push(`${named.found[0]!.name} is in ${named.found[0]!.city} and doesn't deliver to ${user.city}.`);
+  else if (here.length && !f.include_closed && here.every((r) => !r.is_open)) lead.push(`${here[0]!.name} is closed right now.`);
+
+  const ignored: string[] = [];
+  let text = named.rest.toLowerCase();
+  // "non veg" is the opposite of "veg": it used to switch the vegetarian filter ON.
+  if (NON_VEG.test(text)) {
+    f = { ...f, nonveg_only: !f.veg_only };
+    text = text.replace(NON_VEG, " ");
+  }
+  NON_VEG.lastIndex = 0;
+  // Looking FOR "egg" because the query said "no egg" would return the opposite. Drop the
+  // pair and report it, so the caller knows the exclusion was not applied.
+  text = text.replace(EXCLUSION, (m) => {
+    ignored.push(m.replace(/\s+/g, " "));
+    return " ";
+  });
+  const v = await catalogueWords(db);
+  // "momos" is on the menu if "momo" is; "fries" is not "Fish Fry".
+  const onMenu = (w: string) => v.dish.includes(w) || v.cuisine.includes(w) || (w.endsWith("s") && !w.endsWith("ies") && v.dish.includes(w.slice(0, -1)));
+  const tokens = text.replace(/\bice[\s-]*creams?\b/g, " icecream ").split(/[^a-z0-9]+/).filter(Boolean);
+  const notSold = [...new Set(tokens.filter((w) => (NOT_SOLD.has(w) || NOT_SOLD.has(singular(w))) && !onMenu(w)))];
+  if (notSold.length) lead.push(`Twiggy doesn't sell ${notSold.map((w) => (w === "icecream" ? "ice cream" : w)).join(" or ")} in ${user.city}.`);
+  let all = keywords(tokens.filter((w) => !notSold.includes(w)).join(" ")).map((w) => SYNONYMS[w] ?? w);
   // "veg" in a query is a filter, not a word to find in dish names ("veg under 200"
   // should not mean "dishes called Veg ...").
   if (all.some((w) => w === "veg" || w === "vegetarian")) {
-    f = { ...f, veg_only: true };
+    f = { ...f, veg_only: true, nonveg_only: false };
     all = all.filter((w) => w !== "veg" && w !== "vegetarian");
   }
+  // Words that appear nowhere in the catalogue ("light", "lunch", "office") would
+  // only force zero results, so they are ignored and reported back.
   const { kept: words, ignored: unknown } = await classify(db, all);
   // Words in other scripts ("पनीर") can't match the English catalogue: report them as
   // ignored too, instead of silently searching for everything.
   const foreign = f.query ? (f.query.match(/[^\x00-\x7F\s\p{P}\p{S}]+/gu) ?? []) : [];
-  const ignored = [...unknown, ...foreign];
-  const rows = await queryDishes(db, user, f, words);
+  ignored.push(...unknown, ...foreign);
+
+  // Nothing is offered as a match when the request can't be met as asked: a restaurant
+  // that isn't here, or food Twiggy doesn't sell. The closest options go in the note.
+  const restaurantIds = here.map((r) => r.id);
+  const rows = lead.length ? [] : await queryDishes(db, user, f, words, false, restaurantIds);
 
   type Group = { restaurant: RestaurantRow; dishes: ReturnType<typeof publicDish>[]; hidden_unsafe: number };
   const groups = new Map<string, Group>();
+  const blocked: DishRow[] = [];
+  const tooSlow = { count: 0, fastest: Infinity };
   for (const row of rows) {
     const g = groups.get(row.restaurant_id) ?? { restaurant: row.r, dishes: [], hidden_unsafe: 0 };
     groups.set(row.restaurant_id, g);
     // Guardrail: dishes this user must not eat never appear as options.
     if (!checkDish(user, row).allowed) {
       g.hidden_unsafe++;
+      blocked.push(row);
       continue;
     }
     const dish = publicDish(row, user, row.r);
-    if (f.max_eta_minutes != null && dish.eta_minutes > f.max_eta_minutes) continue;
+    if (f.max_eta_minutes != null && dish.eta_minutes > f.max_eta_minutes) {
+      tooSlow.count++;
+      tooSlow.fastest = Math.min(tooSlow.fastest, dish.eta_minutes);
+      continue;
+    }
     g.dishes.push(dish);
   }
 
   const sort = f.sort ?? "relevance";
+  type Dish = ReturnType<typeof publicDish>;
+  const dishOrder = sort === "price" ? (a: Dish, b: Dish) => a.price - b.price || b.rating - a.rating
+    : sort === "eta" ? (a: Dish, b: Dish) => a.eta_minutes - b.eta_minutes || b.rating - a.rating
+    : (a: Dish, b: Dish) => b.rating - a.rating || a.price - b.price;
   const results = [...groups.values()]
     .filter((g) => g.dishes.length > 0)
     .map((g) => {
-      g.dishes.sort((a, b) => b.rating - a.rating || a.price - b.price);
-      const minEta = Math.min(...g.dishes.map((d) => d.eta_minutes));
-      const minPrice = Math.min(...g.dishes.map((d) => d.price));
+      g.dishes.sort(dishOrder);
+      const cheapest = g.dishes.reduce((a, b) => (b.price < a.price ? b : a));
+      const fastest = g.dishes.reduce((a, b) => (b.eta_minutes < a.eta_minutes ? b : a));
+      // min_price and eta_minutes describe a dish, so that dish is always among the ones shown.
+      const top = g.dishes.slice(0, 4);
+      for (const must of [cheapest, fastest]) {
+        if (top.includes(must)) continue;
+        for (let i = top.length - 1; i >= 0; i--) {
+          if (top[i] === cheapest || top[i] === fastest) continue;
+          top[i] = must;
+          break;
+        }
+      }
       return {
         restaurant: publicRestaurant(g.restaurant, user),
-        eta_minutes: minEta,
-        min_price: minPrice,
+        eta_minutes: fastest.eta_minutes,
+        min_price: cheapest.price,
         matching_dish_count: g.dishes.length,
-        top_dishes: g.dishes.slice(0, 4),
+        top_dishes: top,
         hidden_for_your_profile: g.hidden_unsafe,
       };
     })
@@ -245,13 +432,17 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
     });
 
   const limit = Math.min(Math.max(f.limit ?? 6, 1), 20);
+  // An unknown restaurant's namesakes, or the one named restaurant, are where to look for alternatives.
+  const lookIn = named.unknown ? similarHere : lead.length ? [] : here.filter((r) => f.include_closed || r.is_open);
   return {
     city: user.city,
-    applied_profile: { diet: user.diet, allergens: user.allergens },
+    applied_profile: { diet: user.diet, allergens: user.allergens, usual_budget: user.budget },
     ...(ignored.length ? { ignored_keywords: ignored } : {}),
     total_restaurants: results.length,
     results: results.slice(0, limit),
-    ...(results.length === 0 ? { when_nothing_matches: await closestMatches(db, user, f, words) } : {}),
+    ...(results.length === 0
+      ? { when_nothing_matches: await closestMatches(db, user, f, words, { restaurants: lookIn.map((r) => ({ id: r.id, name: r.name })), blocked, tooSlow, lead }) }
+      : {}),
   };
 }
 

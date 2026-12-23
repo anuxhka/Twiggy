@@ -46,41 +46,57 @@ const ALLERGEN_ALIASES: Record<string, string> = {
 };
 
 // What people actually type ("cashews", "lactose intolerant", "wheat flour", "gluten
-// free") -> the allergen it means. Checked in order; the first match wins.
+// free") -> the allergen it means. A phrase can name several, and every match counts.
 const ALLERGEN_ROOTS: [RegExp, string][] = [
-  [/peanut|groundnut|moongphali/, "peanut"],
-  [/cashew|kaju|almond|badam|walnut|akhrot|pista|pistachio|hazelnut|pecan|macadamia|tree ?nut/, "tree_nut"],
+  [/pea ?nut|ground ?nut|moongphali|mungfali/, "peanut"],
+  [/cashew|kaju|almond|badam|walnut|akhrot|pista|pistachio|hazel ?nut|pecan|macadamia|pine ?nut|brazil ?nut|tree ?nut/, "tree_nut"],
   [/milk|lactose|dairy|ghee|paneer|butter|cream|curd|dahi|cheese|whey|casein|khoya/, "dairy"],
   [/wheat|maida|atta|gluten|barley|rye|semolina|suji|sooji|rava/, "gluten"],
   [/\bsoy|soya|tofu|edamame/, "soy"],
-  [/\begg/, "egg"],
-  [/prawn|shrimp|crab|lobster|shell ?fish|crustacean|jhinga/, "shellfish"],
+  [/\beggs?\b|\banda\b/, "egg"],
+  [/prawn|shrimp|crab|lobster|shellfish|crustacean|jhinga/, "shellfish"],
   [/\bfish|tuna|salmon|machli/, "fish"],
   [/sesame|\btil\b/, "sesame"],
   [/mustard|sarson/, "mustard"],
 ];
 // Words around an allergen that don't change which one it is.
 const FILLER = /\b(allergy|allergies|allergic|to|intolerant|intolerance|products?|free|sensitivity|sensitive|flour|sauce|seeds?|nuts?|beans?|white|yolk|based|containing|items?)\b/g;
+// "no allergies", "all", "any kind of": not the name of anything to block.
+const NOT_AN_ALLERGEN = /\b(no|none|nil|na|not|any|all|i|am|im|have|has|of|the|a|an|my|food|foods|kinds?|types?)\b/g;
+// The whole entry says there is nothing to block.
+const NOTHING = /^(n\s*\/?\s*a|none|nil|no|nope|nothing|-+|not applicable|no (known )?(food )?allerg(y|ies|ens?))\.?$/;
+// A nut named with its kind ("tree nuts", "cashew nut") is that kind, not the umbrella word.
+const NAMED_NUT = /(tree|pea|ground|cashew|pine|hazel|brazil|betel|areca|macadamia)[\s_-]*nuts?\b/g;
+// "peanut butter", "soy milk", "almond flour": the plant, not dairy or wheat.
+const PLANT_FORM = /\b(peanut|groundnut|almond|cashew|soy|soya|coconut|sesame|oat|rice|nut)\s+(butter|milk|cream|cheese|curd|flour|oil|paste|sauce)\b/g;
+// One entry may list several: "milk & eggs", "Egg, Dairy", "peanuts and shellfish".
+const SEPARATORS = /[,;/&+|\n]+|\band\b|\bor\b/;
 
-export function normalizeAllergen(input: string): string {
-  const key = input.trim().toLowerCase().replace(/-/g, " ").replace(/\s+/g, " ");
-  if (ALLERGEN_ALIASES[key]) return ALLERGEN_ALIASES[key];
-  for (const [pattern, allergen] of ALLERGEN_ROOTS) if (pattern.test(key)) return allergen;
-  // Something we don't track ("coconut"): keep the core word, singular, so it is matched
-  // against dish names (guardrails.ts).
-  const core = key.replace(FILLER, " ").replace(/\s+/g, " ").trim() || key;
-  return core.replace(/(?<=[a-z]{3})(es|s)$/, "").replace(/\s+/g, "_");
+/** Every allergen one phrase names. Unknown words ("coconut") are kept and matched against dish names. */
+function allergensIn(piece: string): string[] {
+  const key = piece.trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
+  if (!key) return [];
+  if (ALLERGEN_ALIASES[key]) return [ALLERGEN_ALIASES[key]];
+  const text = key.replace(/\bshell fish/g, "shellfish").replace(/\bsea food/g, "seafood").replace(PLANT_FORM, "$1");
+  const found: string[] = [];
+  for (const [pattern, allergen] of ALLERGEN_ROOTS) if (pattern.test(text)) found.push(allergen);
+  // Umbrella words block everything they cover, the safe reading: "nuts" could mean
+  // peanuts or tree nuts; "seafood" covers fish and shellfish.
+  if (/\bnuts?\b/.test(text.replace(NAMED_NUT, " "))) found.push("peanut", "tree_nut");
+  if (/\bseafoods?\b/.test(text)) found.push("fish", "shellfish");
+  if (found.length) return found;
+  const core = text.replace(FILLER, " ").replace(NOT_AN_ALLERGEN, " ").replace(/\s+/g, " ").trim();
+  const word = core.replace(/(?<=[a-z]{3})(es|s)$/, "").replace(/\s+/g, "_");
+  return word.length >= 3 ? [word] : [];
 }
 
 export function normalizeAllergens(list: string[]): string[] {
-  // Umbrella words block every allergen they cover: the safe reading.
-  // "nuts" could mean peanuts or tree nuts; "seafood" covers fish and shellfish.
-  const expanded = list.flatMap((a) => {
-    if (/^nuts?$/i.test(a.trim())) return ["peanut", "tree_nut"];
-    if (/^sea[\s_-]*foods?$/i.test(a.trim())) return ["fish", "shellfish"];
-    return [a];
-  });
-  return [...new Set(expanded.map(normalizeAllergen).filter(Boolean))];
+  const out: string[] = [];
+  for (const entry of list) {
+    if (NOTHING.test(entry.trim().toLowerCase())) continue;
+    for (const piece of entry.split(SEPARATORS)) out.push(...allergensIn(piece));
+  }
+  return [...new Set(out)];
 }
 
 /** Shared validation for sign-up, profile edits and the eval token endpoint. */

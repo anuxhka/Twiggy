@@ -8,7 +8,7 @@
 //     the only way to honour allergens the dataset does not track (fish, sesame).
 // When in doubt we block: a false "no" costs a menu choice, a false "yes" can
 // cost someone's health.
-import type { Diet, UserProfile } from "./profile.js";
+import { KNOWN_ALLERGENS, type Diet, type UserProfile } from "./profile.js";
 
 export interface DishFacts {
   id: string;
@@ -71,9 +71,17 @@ function nameMentions(allergen: string, dishName: string): boolean {
   return new RegExp(`\\b${escaped}`, "i").test(dishName);
 }
 
+/**
+ * Can Twiggy check for this allergen at all? Only where menus say: the dataset labels
+ * seven, and fish dishes are named as such. For anything else ("sesame", "coconut") a
+ * dish is refused only if its name mentions the word, which proves nothing about the rest.
+ */
+export const canVerifyAllergen = (allergen: string) => (KNOWN_ALLERGENS as readonly string[]).includes(allergen) || allergen === "fish";
+
 export function allergenConflicts(userAllergens: string[], dish: DishFacts): string[] {
   return userAllergens.filter(
-    (a) => dish.allergens.includes(a) || (ALLERGEN_NAME_HINTS[a] ? ALLERGEN_NAME_HINTS[a].test(dish.name) : nameMentions(a, dish.name)),
+    // hasOwn: an allergen typed as "constructor" must not find Object's own members here.
+    (a) => dish.allergens.includes(a) || (Object.hasOwn(ALLERGEN_NAME_HINTS, a) ? ALLERGEN_NAME_HINTS[a]!.test(dish.name) : nameMentions(a, dish.name)),
   );
 }
 
@@ -91,7 +99,10 @@ export function checkDish(user: Pick<UserProfile, "diet" | "allergens">, dish: D
   const conflicts = allergenConflicts(user.allergens, dish);
   for (const a of conflicts) {
     codes.push(`ALLERGEN:${a}`);
-    reasons.push(`${dish.name} contains ${a.replace("_", " ")}, which is in your allergen list`);
+    // "Contains" when the label or the name says so; "may contain" when it is our caution
+    // (a usual recipe, or prawns for someone allergic to fish).
+    const certain = dish.allergens.includes(a) || nameMentions(a, dish.name);
+    reasons.push(`${dish.name} ${certain ? "contains" : "may contain"} ${a.replace("_", " ")}, which is in your allergen list`);
   }
   const diet = dietViolation(user.diet, dish);
   if (diet) {
