@@ -1,5 +1,5 @@
-// The whole schema in one place. Every statement is idempotent so it can run
-// on every cold start (serverless) without a separate migration step.
+// The whole schema in one place. Every statement is safe to repeat on an existing
+// database. It runs once per version (see migrate() in seed.ts), not on every start.
 //
 // Ownership rule: every cart, order, confirmation and chat session row carries
 // a user_id, and every query that reads them filters on it.
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS orders (
   delivery_address  JSONB NOT NULL,   -- snapshot of the profile address at order time
   prep_minutes      INT NOT NULL,
   travel_minutes    INT NOT NULL,
-  confirmation_id   TEXT NOT NULL UNIQUE REFERENCES order_confirmations (id),
+  confirmation_id   TEXT NOT NULL REFERENCES order_confirmations (id),
   placed_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   cancelled_at      TIMESTAMPTZ
 );
@@ -119,6 +119,37 @@ CREATE TABLE IF NOT EXISTS order_events (
   at        TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (order_id, status)
 );
+
+-- Group orders: a host opens a group and shares a link; friends join and add
+-- dishes from any open restaurant in the host's city. Each item is checked against
+-- the profile of the person who added it. Only the host can preview and place;
+-- placing creates one order per restaurant, linked by orders.group_id.
+CREATE TABLE IF NOT EXISTS group_orders (
+  id             TEXT PRIMARY KEY,
+  host_user_id   UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  restaurant_id  TEXT REFERENCES restaurants (id),   -- optional starting restaurant
+  status         TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PLACED', 'CANCELLED')),
+  order_id       TEXT REFERENCES orders (id),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at     TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS group_items (
+  group_id  TEXT NOT NULL REFERENCES group_orders (id) ON DELETE CASCADE,
+  user_id   UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  dish_id   TEXT NOT NULL REFERENCES dishes (id),
+  quantity  INT NOT NULL CHECK (quantity BETWEEN 1 AND 20),
+  PRIMARY KEY (group_id, user_id, dish_id)
+);
+
+-- Multi-restaurant groups (safe to run on an existing database):
+-- a group no longer needs a restaurant; one confirmation can now create one order per
+-- restaurant (still never two for the same restaurant); orders remember their group.
+ALTER TABLE group_orders ALTER COLUMN restaurant_id DROP NOT NULL;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_confirmation_id_key;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_confirmation_restaurant_key ON orders (confirmation_id, restaurant_id);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS group_id TEXT REFERENCES group_orders (id);
+CREATE INDEX IF NOT EXISTS orders_group_idx ON orders (group_id) WHERE group_id IS NOT NULL;
 
 -- The flat/house part of the address, editable separately from the street the map pin gives.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS address_flat TEXT NOT NULL DEFAULT '';

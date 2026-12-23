@@ -15,9 +15,14 @@ export type ErrorCode =
   | "CONFIRMATION_USED"
   | "CART_CHANGED"
   | "HIGH_VALUE_ACK_REQUIRED"
-  | "CANNOT_CANCEL";
+  | "CANNOT_CANCEL"
+  | "ORDER_ACTIVE"
+  | "GROUP_CLOSED"
+  | "NOT_GROUP_HOST";
 
-const STATUS: Partial<Record<ErrorCode, number>> = { NOT_FOUND: 404, CART_CONFLICT: 409, CONFIRMATION_USED: 409 };
+const STATUS: Partial<Record<ErrorCode, number>> = {
+  NOT_FOUND: 404, CART_CONFLICT: 409, CONFIRMATION_USED: 409, GROUP_CLOSED: 409, NOT_GROUP_HOST: 403, ORDER_ACTIVE: 409,
+};
 
 export class DomainError extends Error {
   readonly status: number;
