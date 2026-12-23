@@ -14,6 +14,11 @@ if (seeded) console.log("Seeded catalogue from data/*.json");
 setInterval(() => advanceActiveOrders(db).catch((e) => console.error("ticker", e)), 5000).unref();
 
 const app = createApp(db);
-app.listen(config.port, () => {
+app.listen(config.port, (err?: Error) => {
+  // Express 5 passes listen errors (e.g. port already in use) here instead of throwing.
+  if (err) {
+    console.error(`Could not start on port ${config.port}: ${err.message}`);
+    process.exit(1);
+  }
   console.log(`Twiggy listening on http://localhost:${config.port}`);
 });

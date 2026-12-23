@@ -2,13 +2,16 @@
 // port) so tests and serverless hosts can create the app without a socket.
 import express, { type NextFunction, type Request, type Response } from "express";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ZodError } from "zod";
-import type { Db } from "./db/client.js";
+import { isDbDown, type Db } from "./db/client.js";
 import { authRouter, AuthError } from "./http/auth.js";
 import { commerceRouter } from "./http/commerce.js";
 import { mcpRouter } from "./http/mcp.js";
 import { chatRouter } from "./http/chat.js";
+import { SECURITY_HEADERS } from "./http/securityHeaders.js";
 import { DomainError } from "./domain/errors.js";
 
 /**
@@ -20,7 +23,15 @@ export function isBadValueError(err: unknown): boolean {
   return typeof code === "string" && /^22/.test(code);
 }
 
-export function createApp(db: Db) {
+/** A write for a user who no longer exists: their account was deleted while this request was running. */
+export function isAccountGone(err: unknown): boolean {
+  const { code, constraint } = err as { code?: unknown; constraint?: unknown };
+  return code === "23503" && typeof constraint === "string" && constraint.endsWith("user_id_fkey");
+}
+
+const WEB_DIR = fileURLToPath(new URL("../public/", import.meta.url));
+
+export function createApp(db: Db, webDir = WEB_DIR) {
   const app = express();
   app.disable("x-powered-by");
   // Behind exactly one proxy (Vercel), its X-Forwarded-For gives the client IP the rate
@@ -28,6 +39,10 @@ export function createApp(db: Db) {
   // IP and dodge the login limiter, so it is off unless configured (TRUST_PROXY=1).
   const trust = process.env.TRUST_PROXY ?? (process.env.VERCEL ? "1" : "");
   app.set("trust proxy", /^\d+$/.test(trust) ? Number(trust) : trust || false);
+  app.use((_req, res, next) => {
+    res.set(SECURITY_HEADERS);
+    next();
+  });
   app.use(express.json({ limit: "100kb" }));
 
   app.get("/api/health", (_req, res) => {
@@ -43,11 +58,22 @@ export function createApp(db: Db) {
   });
 
   // The built React app (npm run build -> public/), with SPA fallback.
-  // On Vercel the CDN serves public/ before requests reach Express.
-  const webDir = fileURLToPath(new URL("../public/", import.meta.url));
   if (existsSync(webDir)) {
-    app.use(express.static(webDir, { maxAge: "1h", index: false }));
-    app.get(/^\/(?!api|mcp).*/, (_req, res) => res.sendFile("index.html", { root: webDir }));
+    // The page names the current scripts, so browsers must check for a new one on every visit.
+    // It is sent from memory, not sendFile: Express would tag a file by its size and date, and
+    // Vercel dates every file 2018, so a new page of the same size looked unchanged and people
+    // who had visited before were kept on the old version. This way the tag is a hash of the page.
+    const sendPage = async (_req: Request, res: Response) => {
+      const page = await readFile(join(webDir, "index.html"));
+      res.set("Cache-Control", "no-cache").type("html").send(page);
+    };
+    app.get(["/", "/index.html"], sendPage);
+    // Script and style names change with their content, so a copy never goes out of date.
+    app.use("/assets", express.static(join(webDir, "assets"), { maxAge: "1y", immutable: true, etag: false, lastModified: false }));
+    // A script from an older version is a 404, not the home page pretending to be JavaScript.
+    app.use("/assets", (_req, res) => void res.set("Cache-Control", "no-store").sendStatus(404));
+    app.use(express.static(webDir, { maxAge: "1h", index: false, etag: false, lastModified: false }));
+    app.get(/^\/(?!api|mcp).*/, sendPage);
   }
 
   // One error handler turns known errors into clean JSON responses.
@@ -59,6 +85,10 @@ export function createApp(db: Db) {
     }
     if (isBadValueError(err)) {
       res.status(400).json({ error: "Invalid input: a value has characters or a size the server cannot store" });
+      return;
+    }
+    if (isAccountGone(err)) {
+      res.status(401).json({ error: "This account has been deleted." });
       return;
     }
     if (err instanceof ZodError) {
@@ -78,8 +108,13 @@ export function createApp(db: Db) {
       res.status(status).json({ error: (err as Error).message });
       return;
     }
+    if (isDbDown(err)) {
+      console.error("Database unavailable:", (err as Error).message);
+      res.status(503).set("Retry-After", "5").json({ error: "Twiggy can't reach its database right now. Please try again in a moment.", code: "UNAVAILABLE" });
+      return;
+    }
     console.error(err);
-    res.status(500).json({ error: "Internal error" });
+    res.status(500).json({ error: "Something went wrong on our side. Please try again." });
   });
 
   return app;

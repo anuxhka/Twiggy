@@ -7,7 +7,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { Db } from "../db/client.js";
+import { isDbDown, type Db } from "../db/client.js";
 import { getMenu, searchRestaurants } from "../domain/catalog.js";
 import { addToCart, updateCartItem, viewCart } from "../domain/cart.js";
 import { DomainError } from "../domain/errors.js";
@@ -67,6 +67,8 @@ async function run(fn: () => Promise<object>): Promise<CallToolResult> {
     const code = (err as { code?: unknown }).code;
     if (typeof code === "string" && code.startsWith("22"))
       return { isError: true, content: [{ type: "text", text: "INVALID_INPUT: an argument has characters or a size Twiggy cannot accept" }] };
+    if (isDbDown(err))
+      return { isError: true, content: [{ type: "text", text: "UNAVAILABLE: Twiggy can't reach its database right now. Try again in a moment; if you were placing an order, call track_order first to see whether it went through." }] };
     console.error("MCP tool failed", err);
     return { isError: true, content: [{ type: "text", text: "INTERNAL_ERROR: something went wrong on Twiggy's side" }] };
   }
@@ -176,7 +178,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       over_budget: z.boolean(), budget: z.number(),
       safety_checks: z.array(z.object({ label: z.string(), ok: z.boolean() }))
         .optional() // optional only so older servers stay schema-compatible; this server always sends it
-        .describe("What the server verified for this cart (diet, allergens, open, delivery area, budget); ok=false only for a soft warning such as over budget"),
+        .describe("What the server verified for this cart (diet, allergens, open, budget); ok=false only for a soft warning such as over budget"),
       next_steps: z.array(z.string()),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

@@ -61,6 +61,9 @@ export async function createUser(
   }
 }
 
+/** A well-formed hash of a thrown-away random password: bcrypt skips the work on a malformed one, which would answer faster. */
+export const NO_USER_HASH = "$2b$10$sUFdkLk2zxVcD8X9e1W/WOsIZxyadwiIudtkyZHQNQG45AqV1TlRG";
+
 export async function verifyPassword(db: Queryable, email: string, password: string): Promise<UserProfile> {
   const { rows } = await db.query<UserRow>(
     `SELECT ${USER_COLUMNS}, u.password_hash FROM users u WHERE u.email = $1`,
@@ -68,7 +71,7 @@ export async function verifyPassword(db: Queryable, email: string, password: str
   );
   const row = rows[0];
   // Compare even when the user is missing so timing does not reveal which emails exist.
-  const ok = await bcrypt.compare(password, row?.password_hash ?? "$2b$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv");
+  const ok = await bcrypt.compare(password, row?.password_hash ?? NO_USER_HASH);
   if (!row || !row.password_hash || !ok) throw new AuthError("Wrong email or password");
   return toProfile(row);
 }
