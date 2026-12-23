@@ -6,7 +6,7 @@ type Recognition = {
   lang: string; interimResults: boolean; continuous: boolean;
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onend: (() => void) | null; onerror: (() => void) | null;
-  start(): void; stop(): void;
+  start(): void; stop(): void; abort(): void;
 };
 
 function createRecognition(): Recognition | null {
@@ -20,9 +20,11 @@ export function useSpeechInput(onFinal: (text: string) => void) {
   const rec = useRef<Recognition | null>(null);
   const callback = useRef(onFinal);
   callback.current = onFinal;
-  const supported = typeof window !== "undefined" && createRecognition() !== null;
+  // Checked once, not on every render (constructing a recogniser is not free).
+  const [supported] = useState(() => typeof window !== "undefined" && createRecognition() !== null);
 
-  useEffect(() => () => rec.current?.stop(), []);
+  // abort(), not stop(): stop() can still deliver a final result after the chat is gone.
+  useEffect(() => () => rec.current?.abort(), []);
 
   const start = useCallback(() => {
     const r = createRecognition();
@@ -52,10 +54,13 @@ export function useSpeechInput(onFinal: (text: string) => void) {
 export function speak(text: string) {
   if (!("speechSynthesis" in window)) return;
   const clean = text.replace(/\*\*/g, "").replace(/₹/g, "rupees ");
-  const u = new SpeechSynthesisUtterance(clean);
-  u.lang = "en-IN";
   const voice = speechSynthesis.getVoices().find((v) => v.lang === "en-IN");
-  if (voice) u.voice = voice;
   speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+  // One utterance per sentence: Chrome cuts long utterances off after about 15 seconds.
+  for (const sentence of clean.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)) {
+    const u = new SpeechSynthesisUtterance(sentence);
+    u.lang = "en-IN";
+    if (voice) u.voice = voice;
+    speechSynthesis.speak(u);
+  }
 }
