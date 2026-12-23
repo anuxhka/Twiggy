@@ -47,3 +47,14 @@ describe("suggestion chips", () => {
     expect(mealAt(new Date("2026-12-22T15:00:00Z"))).toBe("dinner"); // 20:30 IST
   });
 });
+
+describe("suggestion chips fit what can be ordered", () => {
+  it("leaves out a chip nothing fits, and keeps the rest", () => {
+    const noBiryani = suggestionChips("lunch", { temperatureC: 22, summary: "light rain", mood: "rainy" }, (need) => need.word !== "biryani");
+    expect(noBiryani.join("|")).not.toMatch(/biryani/i);
+    expect(noBiryani).toContain("It's raining: hot chaat under ₹200");
+    expect(noBiryani.at(-1)).toBe("What's my usual?");
+    const nothing = suggestionChips("late-night bites", null, () => false);
+    expect(nothing).toEqual(["A quick late-night bite", "What's my usual?"]);
+  });
+});

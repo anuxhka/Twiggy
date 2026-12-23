@@ -5,6 +5,8 @@ import type { Db } from "../db/client.js";
 import { getMenu, searchRestaurants } from "../domain/catalog.js";
 import { addToCart, clearCart, updateCartItem, viewCart } from "../domain/cart.js";
 import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder } from "../domain/orders.js";
+import { cancelGroupOrder, createGroup, groupMenu, groupRestaurants, placeGroupOrder, previewGroupOrder, setGroupItem, viewGroup } from "../domain/groups.js";
+import { suggestionsFor } from "../domain/suggestions.js";
 import { requireUser } from "./auth.js";
 
 const bool = z.preprocess((v) => (v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : v), z.boolean());
@@ -12,7 +14,7 @@ const searchQuery = z.object({
   query: z.string().max(100).optional(),
   cuisine: z.string().max(40).optional(),
   veg_only: bool.optional(),
-  max_price: z.coerce.number().int().positive().optional(),
+  max_price: z.coerce.number().int().positive().max(100000).optional(),
   min_rating: z.coerce.number().min(0).max(5).optional(),
   min_spice: z.coerce.number().int().min(0).max(5).optional(),
   max_spice: z.coerce.number().int().min(0).max(5).optional(),
@@ -31,6 +33,11 @@ export function commerceRouter(db: Db): Router {
   });
   r.get("/restaurants/:id/menu", async (req, res) => {
     res.json(await getMenu(db, req.user!, req.params.id!, req.query.include_unsafe === "true"));
+  });
+
+  // Start-screen suggestions from time of day + weather (bonus).
+  r.get("/suggestions", async (req, res) => {
+    res.json(await suggestionsFor(db, req.user!));
   });
 
   r.get("/cart", async (req, res) => {
@@ -63,6 +70,38 @@ export function commerceRouter(db: Db): Router {
   });
   r.post("/orders/:id/cancel", async (req, res) => {
     res.json(await cancelOrder(db, req.user!, req.params.id!));
+  });
+
+  // Group orders (bonus): host creates, shares /g/<id>, friends add dishes from any
+  // restaurant in the host's city, host checks out (one order per restaurant).
+  r.post("/groups", async (req, res) => {
+    const { restaurant_id } = z.object({ restaurant_id: z.string().max(20).optional() }).parse(req.body ?? {});
+    res.status(201).json(await createGroup(db, req.user!, restaurant_id));
+  });
+  r.get("/groups/:id", async (req, res) => {
+    res.json(await viewGroup(db, req.user!, req.params.id!));
+  });
+  r.get("/groups/:id/restaurants", async (req, res) => {
+    const { query } = z.object({ query: z.string().max(100).optional() }).parse(req.query);
+    res.json(await groupRestaurants(db, req.user!, req.params.id!, query));
+  });
+  r.get("/groups/:id/menu", async (req, res) => {
+    const { restaurant_id } = z.object({ restaurant_id: z.string().min(1).max(20) }).parse(req.query);
+    res.json(await groupMenu(db, req.user!, req.params.id!, restaurant_id));
+  });
+  r.put("/groups/:id/items", async (req, res) => {
+    const body = z.object({ dish_id: z.string(), quantity: z.number().int(), member_id: z.string().max(80).optional() }).parse(req.body);
+    res.json(await setGroupItem(db, req.user!, req.params.id!, body));
+  });
+  r.post("/groups/:id/preview", async (req, res) => {
+    res.json(await previewGroupOrder(db, req.user!, req.params.id!));
+  });
+  r.post("/groups/:id/place", async (req, res) => {
+    const body = z.object({ confirmation_id: z.string(), acknowledge_total: z.number().int().optional() }).parse(req.body);
+    res.status(201).json(await placeGroupOrder(db, req.user!, req.params.id!, body));
+  });
+  r.post("/groups/:id/cancel", async (req, res) => {
+    res.json(await cancelGroupOrder(db, req.user!, req.params.id!));
   });
 
   // Live tracking (G3): Server-Sent Events. The client reads this with fetch()
