@@ -1,13 +1,169 @@
 @import "tailwindcss";
+@import "@fontsource/courier-prime/latin-400.css";
 
+/* `dark:` utilities follow the .dark class on <html> (set by theme.ts / index.html), not only the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Colours are OKLCH: oklch(lightness chroma hue). Equal lightness numbers look equally light, so
+ * tints and text shades that play the same role share one number, whatever their hue.
+ */
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --color-brand-50: #fff7ed;
-  --color-brand-100: #ffedd5;
-  --color-brand-500: #f97316;
-  --color-brand-600: #ea580c;
-  --color-brand-700: #c2410c;
+  --font-typewriter: "Courier Prime", "Courier New", monospace; /* the group order link */
+  --color-brand-50: oklch(0.98 0.016 73.7);
+  --color-brand-100: oklch(0.954 0.038 75);
+  --color-brand-200: oklch(0.901 0.076 70.7);
+  --color-brand-500: oklch(0.705 0.187 47.6);
+  /* 600: button / chat-bubble fill under white text (5.2:1, AA); 700: its hover and orange text (7:1 on the page). */
+  --color-brand-600: oklch(0.553 0.174 38.4);
+  --color-brand-700: oklch(0.47 0.145 37.3);
+  /* Lines are see-through black (white in dark mode), so they suit whatever they sit on. */
+  --color-line: rgb(0 0 0 / 0.12); /* dividers */
+  --color-control: rgb(0 0 0 / 0.46); /* edges of inputs and buttons: over 3:1, WCAG AA for controls */
+  /* Fill of a button that can't be undone, under white text (6:1 or better), in both themes. */
+  --color-danger: oklch(0.5 0.165 25);
+  /* A link to share: blue in both themes, the one colour everyone reads as a link (over 6:1 on its box). */
+  --color-link: oklch(0.47 0.17 258);
+  /* Anything floating above the page. In dark mode depth comes from this lighter surface, not a shadow. */
+  --color-raised: oklch(1 0 0);
 }
+
+:root {
+  color-scheme: light;
+}
+
+/* Keep content clear of the notch in landscape when viewport-fit=cover is on (index.html). */
+body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/*
+ * Dark mode. Every Tailwind colour utility reads a palette variable (bg-white -> --color-white,
+ * text-stone-600 -> --color-stone-600 ...), so remapping the variables the app uses turns every
+ * screen dark without touching components: surfaces (white, stone-50/100) become dark, text
+ * shades (stone-500..900) become light, and tints (brand/red/amber/green 50-100) become dark
+ * tints whose 700-900 text shades become light. Contrast notes in the comments are against the
+ * surface each pair is used on (WCAG AA: 4.5:1 text, 3:1 large text / UI parts).
+ */
+.dark {
+  color-scheme: dark;
+
+  /* Surfaces, darkest at the back: each step up is lighter */
+  --color-stone-50: oklch(0.175 0.012 55); /* page: warm brown, not black */
+  --color-white: oklch(0.225 0.014 55); /* inputs, dialogs */
+  --color-stone-100: oklch(0.28 0.017 55); /* hover, segmented control */
+  --color-raised: oklch(0.345 0.018 55); /* floating buttons and menus */
+  --color-stone-200: oklch(0.345 0.018 55); /* tracks, disabled buttons */
+  --color-stone-300: oklch(0.54 0.02 55); /* unreached steps */
+  --color-line: rgb(255 255 255 / 0.13);
+  --color-control: rgb(255 255 255 / 0.4); /* 3.8:1 */
+  /* Text */
+  --color-stone-400: oklch(0.63 0.014 60);
+  --color-stone-500: oklch(0.725 0.012 65); /* secondary text: 7.8:1 on the page, 5.9:1 on raised */
+  --color-stone-600: oklch(0.8 0.01 65);
+  --color-stone-700: oklch(0.87 0.006 65);
+  --color-stone-800: oklch(0.92 0.004 65);
+  --color-stone-900: oklch(0.97 0.003 65); /* body text: 17:1 */
+
+  /* Tints: 50 is always 0.265 light, 100 always 0.33, and text on them 0.84 to 0.92 (7.4:1 or better) */
+  --color-brand-50: oklch(0.265 0.045 60);
+  --color-brand-100: oklch(0.33 0.06 60);
+  --color-brand-200: oklch(0.44 0.09 57);
+  --color-brand-700: oklch(0.84 0.105 68);
+  --color-red-50: oklch(0.265 0.05 22);
+  --color-red-100: oklch(0.33 0.075 22);
+  --color-red-700: oklch(0.84 0.09 20);
+  --color-amber-50: oklch(0.265 0.04 85);
+  --color-amber-100: oklch(0.33 0.055 85);
+  --color-amber-200: oklch(0.44 0.08 85);
+  --color-amber-300: oklch(0.52 0.09 85);
+  --color-amber-800: oklch(0.87 0.12 90);
+  --color-amber-900: oklch(0.92 0.09 95);
+  --color-link: oklch(0.8 0.1 250);
+  --color-green-50: oklch(0.265 0.04 155);
+  --color-green-100: oklch(0.33 0.055 155);
+  --color-green-200: oklch(0.44 0.08 155);
+  --color-green-800: oklch(0.87 0.12 155);
+}
+
+/*
+ * Pairs the variable swap alone would break (unlayered, so these win over Tailwind's utilities layer):
+ * - text-white sits on brand-600 buttons, the user's chat bubble, the logo and a stone-800 button;
+ *   --color-white is now a dark surface, so pin the text itself to white.
+ * - hover:bg-brand-700 under white text: brand-700 is a light text orange in dark mode.
+ * - bg-stone-800/900 are solid dark fills (Search button, code blocks) and must stay dark.
+ */
+.dark .text-white { color: #fff; }
+.dark .hover\:bg-brand-700:hover { background-color: oklch(0.47 0.145 37.3); } /* white text 7.3:1 */
+.dark .bg-stone-800 { background-color: oklch(0.4 0.01 60); } /* white text 9.2:1 */
+.dark .bg-stone-900 { background-color: oklch(0.145 0.008 55); }
+.dark .text-stone-100 { color: oklch(0.92 0.004 65); } /* on the code block: 15:1 */
+
+/*
+ * The bill: anything that is an order (your last order, a preview waiting for a yes) is a slip
+ * of plain receipt paper, torn along the bottom, in both themes. It resets the palette to light
+ * values, so the same components work inside it when the page around it is dark.
+ */
+.bill {
+  color-scheme: light;
+  --color-white: oklch(1 0 0);
+  --color-line: rgb(0 0 0 / 0.14);
+  --color-control: rgb(0 0 0 / 0.5);
+  --color-stone-50: oklch(0.985 0.001 106);
+  --color-stone-100: oklch(0.9 0.003 60);
+  --color-stone-200: oklch(0.85 0.004 60);
+  --color-stone-300: oklch(0.553 0.013 58);
+  --color-stone-500: oklch(0.444 0.011 73);
+  --color-stone-600: oklch(0.4 0.011 73);
+  --color-stone-700: oklch(0.34 0.01 70);
+  --color-stone-800: oklch(0.268 0.007 34);
+  --color-stone-900: oklch(0.216 0.006 56);
+  --color-brand-50: oklch(0.93 0.05 70);
+  --color-brand-200: oklch(0.85 0.09 70);
+  --color-brand-700: oklch(0.47 0.145 37.3);
+  --color-red-50: oklch(0.93 0.035 18);
+  --color-red-700: oklch(0.44 0.16 27);
+  --color-amber-100: oklch(0.93 0.09 95);
+  --color-amber-200: oklch(0.8 0.13 88);
+  --color-amber-900: oklch(0.41 0.1 46);
+  --color-green-50: oklch(0.93 0.06 155);
+  --color-green-200: oklch(0.8 0.09 155);
+  --color-green-800: oklch(0.44 0.1 151);
+  background: oklch(0.945 0.002 60); /* light theme: a shade off the near-white page, so its edge shows */
+  color: var(--color-stone-900);
+  padding: 1rem 1rem 1.375rem;
+  font-variant-numeric: tabular-nums;
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 12px 100% repeat-x;
+}
+.dark .bill { background: oklch(0.965 0.002 60); }
+
+/* The map address picker (two classes each, to win over leaflet.css, which loads later). In dark mode the light OpenStreetMap tiles are inverted, then turned back to warm. */
+.address-map.leaflet-container { background: var(--color-stone-100); font: inherit; }
+.dark .address-map.leaflet-container .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) sepia(0.25) brightness(0.85) contrast(0.9); }
+.address-map.leaflet-container .leaflet-bar { border: 0; box-shadow: 0 4px 12px rgb(0 0 0 / 0.25); border-radius: 0.5rem; overflow: hidden; }
+.dark .address-map.leaflet-container .leaflet-bar { box-shadow: none; }
+.address-map.leaflet-container .leaflet-bar a { width: 40px; height: 40px; line-height: 40px; background: var(--color-raised); color: var(--color-stone-800); border-color: var(--color-line); }
+.address-map.leaflet-container .leaflet-control-attribution { background: var(--color-white); color: var(--color-stone-600); font-size: 11px; }
+.address-map.leaflet-container .leaflet-control-attribution a { color: inherit; }
+html:has(dialog[open]) { overflow: hidden; } /* the page behind doesn't scroll */
+/* Its tip is the exact spot: it lifts while the map moves and drops when it stops. */
+.map-pin { transform: translate(-50%, -100%); transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); filter: drop-shadow(0 3px 3px rgb(0 0 0 / 0.35)); }
+.map-pin-lifted { transform: translate(-50%, calc(-100% - 10px)); }
+
+/* Icon strokes follow the weight of the text they sit in, so neither looks heavier. */
+.font-medium { --icon-stroke: 2.05; }
+.font-semibold { --icon-stroke: 2.35; }
+
+/* Two icons in one spot: the outgoing one blurs as it fades, so the change reads as one shape turning into the other. */
+.icon-swap { display: grid; place-items: center; }
+.icon-swap > * { grid-area: 1 / 1; transition: opacity 160ms ease, filter 160ms ease; }
+.icon-swap > .icon-out { opacity: 0; filter: blur(4px); }
+
+/* Buttons that commit to something answer the press. */
+.press { transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms ease; }
+.press:active:not(:disabled) { transform: scale(0.97); }
 
 @keyframes pulse-dot {
   0%, 80%, 100% { opacity: 0.25; }
@@ -19,4 +175,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .typing span { animation: none; opacity: 0.6; }
+  .press:active:not(:disabled) { transform: none; }
+  .map-pin { transition: none; }
+  .icon-swap > * { transition: none; }
 }
