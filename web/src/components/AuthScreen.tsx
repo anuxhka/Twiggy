@@ -1,17 +1,37 @@
 import { useState, type FormEvent } from "react";
 import { api, type Meta, type User } from "../api";
-import { ProfileFields, input, label, type ProfileDraft } from "./ProfileFields";
+import { ADDRESS_MISSING, ProfileFields, type ProfileDraft } from "./ProfileFields";
+import { input, label, primary } from "./ui";
+import { Logo } from "./Icons";
 
-export function AuthScreen({ meta, onAuthed }: { meta: Meta; onAuthed: (token: string, user: User) => void }) {
+// The public demo account (seeded by server/db/seed.ts), filled in so judges can log in with one click.
+export const DEMO = { email: "demo@twiggy.app", password: "genie-demo-2026" };
+
+export function AuthScreen({ meta, notice = "", onAuthed }: { meta: Meta; notice?: string; onAuthed: (token: string, user: User) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(DEMO.email);
+  const [password, setPassword] = useState(DEMO.password);
+
+  // Signing up starts with empty fields; going back to log in brings the demo login back.
+  const switchMode = (m: "login" | "signup") => {
+    setMode(m);
+    setError("");
+    const isDemo = email === DEMO.email && password === DEMO.password;
+    if (m === "signup" && isDemo) {
+      setEmail("");
+      setPassword("");
+    } else if (m === "login" && !email && !password) {
+      setEmail(DEMO.email);
+      setPassword(DEMO.password);
+    }
+  };
   const [draft, setDraft] = useState<ProfileDraft>({ name: "", diet: "veg", allergens: [], budget: 500, city: "Bengaluru", locality: "", address_line: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (mode === "signup" && !draft.address_line) return setError(ADDRESS_MISSING);
     setError("");
     setBusy(true);
     try {
@@ -27,23 +47,24 @@ export function AuthScreen({ meta, onAuthed }: { meta: Meta; onAuthed: (token: s
   };
 
   return (
-    <div className="min-h-dvh bg-gradient-to-b from-brand-50 to-stone-50 px-4 py-10">
-      <div className="mx-auto max-w-xl">
-        <div className="mb-6 text-center">
-          <div className="text-4xl" aria-hidden>🧞</div>
-          <h1 className="mt-2 text-2xl font-semibold">Twiggy Genie</h1>
+    <div className="min-h-dvh px-4 py-10 sm:py-14">
+      <div className={`mx-auto ${mode === "login" ? "max-w-sm" : "max-w-xl"}`}>
+        <div className="mb-8 text-center">
+          <div className="flex justify-center"><Logo size={56} /></div>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight">Twiggy<span className="text-brand-600 dark:text-brand-500">Genie</span></h1>
           <p className="mt-1 text-stone-600">Tell Genie what you feel like eating. It handles the rest, safely.</p>
         </div>
-        <form onSubmit={submit} className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
-          <div className="mb-5 grid grid-cols-2 rounded-lg bg-stone-100 p-1 text-sm" role="tablist">
+        {notice && <p role="status" className="mb-6 text-center text-sm text-stone-700">{notice}</p>}
+        <form onSubmit={submit}>
+          <div className="mb-6 grid grid-cols-2 rounded-lg bg-stone-100 p-1 text-sm" role="tablist">
             {(["login", "signup"] as const).map((m) => (
-              <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
-                className={`rounded-md py-1.5 ${mode === m ? "bg-white font-medium shadow-sm" : "text-stone-600"}`}>
+              <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => switchMode(m)}
+                className={`rounded py-2 ${mode === m ? "bg-raised font-medium shadow-sm dark:bg-stone-200 dark:shadow-none" : "text-stone-600"}`}>
                 {m === "login" ? "Log in" : "Sign up"}
               </button>
             ))}
           </div>
-          <div className="grid gap-4">
+          <div className="grid gap-5">
             {mode === "signup" && (
               <label className={label}>Name<input className={input} required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
             )}
@@ -52,14 +73,14 @@ export function AuthScreen({ meta, onAuthed }: { meta: Meta; onAuthed: (token: s
               <input className={input} type="password" required minLength={mode === "signup" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"}
                 value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
-            {mode === "signup" && <ProfileFields meta={meta} draft={draft} onChange={setDraft} />}
+            {mode === "signup" && <ProfileFields meta={meta} draft={draft} onChange={(d) => { setDraft(d); setError(""); }} />}
           </div>
           {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-          <button disabled={busy} className="mt-5 w-full rounded-lg bg-brand-600 py-2.5 font-medium text-white hover:bg-brand-700 disabled:opacity-60">
+          <button disabled={busy} className={`mt-7 h-11 w-full ${primary}`}>
             {busy ? "Please wait…" : mode === "login" ? "Log in" : "Create account"}
           </button>
           {mode === "login" && (
-            <p className="mt-3 text-center text-xs text-stone-500">Demo login: demo@twiggy.app / genie-demo-2026</p>
+            <p className="mt-3 text-center text-xs text-stone-500">The demo account is filled in: <span className="whitespace-nowrap">demo@twiggy.app</span> / <span className="whitespace-nowrap">genie-demo-2026</span></p>
           )}
         </form>
       </div>
