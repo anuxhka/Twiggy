@@ -86,8 +86,9 @@ export type CartView = Awaited<ReturnType<typeof viewCart>>;
  * quantity.
  */
 export async function lockCart(tx: Queryable, userId: string) {
-  await tx.query("INSERT INTO carts (user_id, restaurant_id, updated_at) VALUES ($1, NULL, now()) ON CONFLICT (user_id) DO NOTHING", [userId]);
-  await tx.query("SELECT user_id FROM carts WHERE user_id = $1 FOR UPDATE", [userId]);
+  // One statement that creates the row or locks the one there. (Insert-if-missing then a
+  // separate lock left a gap in which the row could be deleted, and the lock found nothing.)
+  await tx.query("INSERT INTO carts (user_id, restaurant_id, updated_at) VALUES ($1, NULL, now()) ON CONFLICT (user_id) DO UPDATE SET updated_at = now()", [userId]);
 }
 
 export async function addToCart(
@@ -151,7 +152,11 @@ export async function updateCartItem(db: Db, user: UserProfile, input: { dish_id
   return viewCart(db, user);
 }
 
-export async function clearCart(db: Queryable, user: UserProfile) {
-  await db.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
+export async function clearCart(db: Db, user: UserProfile) {
+  // Under the cart lock like every other cart write, so it can't land in the middle of a checkout.
+  await db.tx(async (tx) => {
+    await lockCart(tx, user.id);
+    await tx.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
+  });
   return viewCart(db, user);
 }

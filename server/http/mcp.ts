@@ -31,6 +31,7 @@ export function mcpRouter(db: Db): Router {
 
   r.post("/mcp", requireUser(db), async (req: Request, res: Response) => {
     acceptJsonAndEventStream(req);
+    dropNullArguments(req.body);
     const server = createMcpServer(db, req.user!);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
@@ -49,6 +50,20 @@ export function mcpRouter(db: Db): Router {
   r.delete("/mcp", notAllowed);
 
   return r;
+}
+
+/**
+ * Some function-calling stacks send every parameter and use null for "not set"
+ * ({"query":"dosa","cuisine":null}). The tool schemas say optional, not nullable, so those
+ * calls were refused. A null argument is treated as left out.
+ */
+export function dropNullArguments(body: unknown) {
+  for (const message of Array.isArray(body) ? body : [body]) {
+    const m = message as { method?: unknown; params?: { arguments?: unknown } } | null;
+    const args = m && typeof m === "object" && m.method === "tools/call" ? m.params?.arguments : null;
+    if (!args || typeof args !== "object" || Array.isArray(args)) continue;
+    for (const [key, value] of Object.entries(args)) if (value === null) delete (args as Record<string, unknown>)[key];
+  }
 }
 
 /**

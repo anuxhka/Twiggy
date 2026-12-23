@@ -5,7 +5,8 @@
 // working tokens. The same token authenticates the web app and the /mcp endpoint.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
-import type { Queryable } from "../db/client.js";
+import type { Db, Queryable } from "../db/client.js";
+import { lockCart } from "./cart.js";
 import { config } from "../config.js";
 import { resolveAddress, type ProfileInput, type UserProfile, type Diet } from "./profile.js";
 
@@ -106,16 +107,23 @@ export async function revokeToken(db: Queryable, token: string): Promise<void> {
   await db.query("UPDATE auth_tokens SET revoked_at = now() WHERE token_hash = $1", [hashToken(token)]);
 }
 
-export async function updateProfile(db: Queryable, userId: string, input: ProfileInput): Promise<UserProfile> {
+export async function updateProfile(db: Db, userId: string, input: ProfileInput): Promise<UserProfile> {
   const address = resolveAddress(input);
-  const { rows } = await db.query<UserRow>(
+  return db.tx(async (tx) => {
+  await lockCart(tx, userId); // the cart is emptied below; no add may slip in between
+  const { rows } = await tx.query<UserRow>(
     `UPDATE users AS u SET name = COALESCE($2, u.name), diet = $3, allergens = $4, budget = $5, city = $6,
        locality = $7, address_line = $8, lat = $9, lng = $10, address_flat = $11
      WHERE u.id = $1 RETURNING ${USER_COLUMNS}`,
     [userId, input.name ?? null, input.diet, input.allergens, input.budget, input.city,
       address.locality, address.line, address.lat, address.lng, address.flat],
   );
-  // A cart from the old city can no longer be delivered: empty it.
-  await db.query("DELETE FROM carts WHERE user_id = $1 AND restaurant_id IS NOT NULL AND restaurant_id NOT IN (SELECT id FROM restaurants WHERE city = $2)", [userId, input.city]);
+  // Dishes from the old city can no longer be delivered: take them out. (The cart row
+  // itself stays: deleting it pulled the rug from under an add_to_cart running alongside.)
+  await tx.query(
+    "DELETE FROM cart_items WHERE user_id = $1 AND dish_id IN (SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.city <> $2)",
+    [userId, input.city],
+  );
   return toProfile(rows[0]!);
+  });
 }

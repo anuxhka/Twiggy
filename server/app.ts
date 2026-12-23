@@ -26,7 +26,8 @@ export function isBadValueError(err: unknown): boolean {
 /** A write for a user who no longer exists: their account was deleted while this request was running. */
 export function isAccountGone(err: unknown): boolean {
   const { code, constraint } = err as { code?: unknown; constraint?: unknown };
-  return code === "23503" && typeof constraint === "string" && constraint.endsWith("user_id_fkey");
+  // cart_items points at the cart, not the user: its failure is not a deleted account.
+  return code === "23503" && typeof constraint === "string" && constraint.endsWith("user_id_fkey") && constraint !== "cart_items_user_id_fkey";
 }
 
 const WEB_DIR = fileURLToPath(new URL("../public/", import.meta.url));
@@ -54,6 +55,13 @@ export function createApp(db: Db, webDir = WEB_DIR) {
   app.use(mcpRouter(db));
   // Unknown API paths get a JSON 404, not the HTML page Express sends by default.
   app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Not found" });
+  });
+
+  // Twiggy uses plain bearer tokens, not OAuth. MCP clients look for OAuth metadata here
+  // after a 401; the web page (a 200 full of HTML) made them fail on a JSON parse error
+  // instead of reporting the bad token.
+  app.use("/.well-known", (_req, res) => {
     res.status(404).json({ error: "Not found" });
   });
 
