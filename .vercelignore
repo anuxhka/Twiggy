@@ -1,0 +1,9 @@
+# Never upload local secrets, local databases or build/test leftovers.
+.env
+.env.*
+!.env.example
+.pglite
+node_modules
+/public
+dist
+evals/results
