@@ -54,3 +54,54 @@ describe("grounding check: correct replies it used to flag", () => {
     expect(full(text)).toEqual([]);
   });
 });
+
+// Senior review (24 Dec): a negative word anywhere used to switch the check off for the clause.
+describe("grounding check: negatives that aren't denials", () => {
+  it.each([
+    "You can't go wrong with Chicken Fried Rice.", "Why not try the Gobi Manchurian?", "Don't miss the Cheesy Margherita Pizza!",
+    "You won't regret the Mutton Korma.", "It's not far, and their Paneer Tikka Roll is great.",
+  ])("still flags: %s", (text) => {
+    expect(full(text)).not.toEqual([]);
+  });
+  it.each([
+    "Twiggy doesn't sell pizza, but Pav Bhaji is close.", "I couldn't find chicken fried rice near you.", "Sorry, there is no garlic naan on the menu.",
+    "Mango Lassi isn't available on Twiggy.", "We don't have burgers. How about a Chicken Kathi Roll?", "I can't add Prawn Curry: it contains shellfish.",
+  ])("a denial is not a suggestion: %s", (text) => {
+    expect(full(text)).toEqual([]);
+  });
+  it.each([
+    "Chaat Hub 1's Mysore Masala Dosa is their best seller.", "I've added Paneer Biryani Regular from Tiffin Express 76.",
+    "Biryani Express 31's Rasmalai Combo arrives in 30 minutes.", "The Veg Thali Coastal is filling.",
+  ])("real names aren't flagged: %s", (text) => {
+    expect(full(text)).toEqual([]);
+  });
+});
+
+// Senior review, third visit: "no" and "never" are denials only in a denial.
+describe("grounding check: 'no' and 'never' outside a denial", () => {
+  it.each(["You'll never regret the Mutton Korma.", "No doubt the Gobi Manchurian is their best.", "Add a Mango Lassi at no extra cost."])("still flags: %s", (text) => {
+    expect(full(text)).not.toEqual([]);
+  });
+  it.each([
+    "Here are some Chicken Options: Butter Chicken and Chettinad Chicken.", "Dosa Junction has Butter Chicken.",
+    "There are no biryanis near you right now.", "We have no Paneer Tikka Roll on the menu.", "No garlic naan available here, sorry.",
+  ])("not flagged: %s", (text) => {
+    expect(full(text)).toEqual([]);
+  });
+});
+
+// Fourth review (24 Dec): a denial covers the food it names, not the whole sentence.
+describe("grounding check: what a denial covers", () => {
+  it.each([
+    "There's no better comfort food than Chicken Fried Rice.", "I have no doubt you'll love the Chicken Fried Rice.", "You can't get enough of the Cheesy Pizza.",
+    "The Chicken Fried Rice has no peanuts and no dairy so it is safe for you.", "I found no allergens in the Chicken Fried Rice.", "Butter Naan is not available but Garlic Naan is a great pick.",
+    "If you don't see anything you like I can add a Butter Naan.", "There are no peanuts in the Chicken Lollipop.",
+  ])("still flags: %s", (text) => {
+    expect(full(text)).not.toEqual([]);
+  });
+  it.each([
+    "I'd suggest Chicken Biryani from Biryani Express.", "A veg biryani would suit you: Veg Dum Biryani at ₹220.", "We don't have pizza or garlic pasta.", "Sorry, Mango Lassi and Butter Naan are not available.",
+  ])("not flagged: %s", (text) => {
+    expect(full(text)).toEqual([]);
+  });
+});

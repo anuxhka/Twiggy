@@ -93,19 +93,25 @@ describe("MCP server", () => {
 });
 
 describe("Genie order gate", () => {
-  const pending = { id: "cnf_1", total: 500, highValue: false, turn: 1, affirmations: 1 };
+  const pending = { id: "cnf_1", total: 500, highValue: false, turn: 1 };
   it("allows only a plain yes, in a later turn, with the previewed id", () => {
     expect(gatePlaceOrder({ turn: 2, pending }, "yes", { confirmation_id: "cnf_1" })).toBeNull();
     expect(gatePlaceOrder({ turn: 2 }, "yes", { confirmation_id: "cnf_1" })).toMatch(/No order preview/);
     expect(gatePlaceOrder({ turn: 1, pending }, "yes", { confirmation_id: "cnf_1" })).toMatch(/wait for their yes/);
     expect(gatePlaceOrder({ turn: 2, pending }, "make it spicier", { confirmation_id: "cnf_1" })).toMatch(/not a clear yes/);
     expect(gatePlaceOrder({ turn: 2, pending }, "yes", { confirmation_id: "cnf_other" })).toMatch(/latest preview/);
+    // A yes two turns after the preview may be answering something else.
+    expect(gatePlaceOrder({ turn: 3, pending }, "yes", { confirmation_id: "cnf_1" })).toMatch(/doesn't directly follow/);
+    expect(gatePlaceOrder({ turn: 3, pending: { ...pending, keptOpen: 2 } }, "yes", { confirmation_id: "cnf_1" })).toBeNull(); // they said yes last turn too
   });
   it("needs two yeses above ₹2,000 and then supplies acknowledge_total", () => {
     const hv = { ...pending, total: 3430, highValue: true };
     expect(gatePlaceOrder({ turn: 2, pending: hv }, "yes", { confirmation_id: "cnf_1" })).toMatch(/confirm it once more/);
     const args: Record<string, unknown> = { confirmation_id: "cnf_1" };
-    expect(gatePlaceOrder({ turn: 3, pending: { ...hv, affirmations: 2 } }, "yes", args)).toBeNull();
+    expect(args.acknowledge_total).toBeUndefined();
+    // The amount question went out in turn 2 (runTurn asks it and records the turn).
+    expect(gatePlaceOrder({ turn: 2, pending: { ...hv, askedAgain: 2 } }, "yes", args)).toMatch(/^ORDER_GATE/); // not in the same turn
+    expect(gatePlaceOrder({ turn: 3, pending: { ...hv, askedAgain: 2 } }, "yes", args)).toBeNull();
     expect(args.acknowledge_total).toBe(3430);
   });
 });
