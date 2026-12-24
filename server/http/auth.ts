@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { DIETS, KNOWN_ALLERGENS, profileInputSchema, requireAddress, type UserProfile } from "../domain/profile.js";
+import { deleteAccount } from "../domain/account.js";
 import { CITIES } from "../domain/cities.js";
 import { placeAt, searchPlaces } from "../domain/geo.js";
 import { AuthError, createUser, issueToken, revokeToken, tokenLabel, updateProfile, userFromToken, verifyPassword } from "../domain/users.js";
@@ -27,7 +28,8 @@ export function requireUser(db: Db) {
     const token = bearerToken(req);
     const user = token ? await userFromToken(db, token) : null;
     if (!user) {
-      res.status(401).set("WWW-Authenticate", 'Bearer realm="twiggy"').json({ error: "Missing or invalid bearer token" });
+      // error="invalid_token" tells a client its token is wrong or expired, not merely missing.
+      res.status(401).set("WWW-Authenticate", `Bearer realm="twiggy"${token ? ', error="invalid_token"' : ""}`).json({ error: "Missing or invalid bearer token" });
       return;
     }
     req.user = user;
@@ -53,7 +55,8 @@ function webOnly(db: Db) {
 
 const signupSchema = profileInputSchema.extend({
   email: z.string().trim().email().max(200),
-  password: z.string().min(8).max(200),
+  // bcrypt ignores everything after 72 bytes, so a longer password would be weaker than it looks.
+  password: z.string().min(8).refine((p) => Buffer.byteLength(p) <= 72, "That password is too long. Use 72 characters or fewer."),
   name: z.string().trim().min(1).max(80),
 }).superRefine(requireAddress);
 const profileUpdateSchema = profileInputSchema.superRefine(requireAddress);
@@ -78,7 +81,8 @@ export function authRouter(db: Db): Router {
   // Options for the sign-up and profile forms.
   r.get("/meta", (_req, res) => {
     const cities = Object.fromEntries(Object.entries(CITIES).map(([c, ls]) => [c, ls])); // the first entry is the centre, where the map opens
-    res.json({ cities, allergens: KNOWN_ALLERGENS, diets: DIETS });
+    // Fish too: the dataset has no label for it, but fish dishes say so in their names, so it can be checked.
+    res.json({ cities, allergens: [...KNOWN_ALLERGENS, "fish"], diets: DIETS });
   });
 
   // The map picker, used before sign-up too, so no login. POST keeps addresses out of URL logs.
@@ -122,6 +126,13 @@ export function authRouter(db: Db): Router {
       throw new z.ZodError([{ code: "custom", path: ["allergens"], message: "Required: send the full profile, including allergens ([] for none)", input: undefined }]);
     const input = profileUpdateSchema.parse(req.body);
     res.json({ user: await updateProfile(db, req.user!.id, input) });
+  });
+
+  // Permanent, so it needs the person's own login and their password again.
+  r.delete("/me", authLimiter, requireUser(db), webOnly(db), async (req, res) => {
+    const { password } = z.object({ password: z.string().min(1, "Enter your password") }).parse(req.body ?? {});
+    await deleteAccount(db, req.user!, password);
+    res.json({ ok: true });
   });
 
   /** A separate long-lived token to paste into Claude Desktop / Cursor. */
