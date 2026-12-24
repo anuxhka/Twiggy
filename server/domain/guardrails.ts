@@ -68,7 +68,8 @@ function nameMentions(allergen: string, dishName: string): boolean {
   const word = allergen.replace(/_/g, " ").trim();
   if (word.length < 3) return false;
   const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`\\b${escaped}`, "i").test(dishName);
+  // The whole word: an allergen starting "but…" must not block every Butter Chicken. Sizes in brackets aren't food.
+  return new RegExp(`\\b${escaped}(?:e?s)?\\b`, "i").test(dishName.replace(/\s*\([^)]*\)/g, ""));
 }
 
 /**

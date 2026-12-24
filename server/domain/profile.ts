@@ -42,80 +42,104 @@ const ALLERGEN_ALIASES: Record<string, string> = {
   wheat: "gluten", eggs: "egg", soya: "soy", soybean: "soy",
   prawn: "shellfish", prawns: "shellfish", shrimp: "shellfish", crab: "shellfish",
   "shell fish": "shellfish", shellfishes: "shellfish", lobster: "shellfish",
-  fishes: "fish", "sesame seeds": "sesame", til: "sesame", flour: "gluten",
+  fishes: "fish", "sesame seeds": "sesame", til: "sesame",
 };
 
 // What people actually type ("cashews", "lactose intolerant", "wheat flour", "gluten
 // free") -> the allergen it means. A phrase can name several, and every match counts.
 const ALLERGEN_ROOTS: [RegExp, string][] = [
-  [/pea ?nut|ground ?nut|moongphali|mungfali/, "peanut"],
-  [/cashew|kaju|almond|badam|walnut|akhrot|pista|pistachio|hazel ?nut|pecan|macadamia|pine ?nut|brazil ?nut|tree ?nut|dry ?fruits?|dried fruits?/, "tree_nut"],
-  [/milk|lactose|dairy|ghee|paneer|butter|cream|curd|dahi|cheese|whey|casein|khoya|yogh?urt|mawa|malai/, "dairy"],
-  [/wheat|maida|\batta\b|gluten|barley|\brye\b|semolina|suji|sooji|\brava\b|c(?:o)?eliac/, "gluten"],
-  [/\bsoy|soya|tofu|edamame/, "soy"],
-  [/\beggs?\b|\banda\b/, "egg"],
-  [/prawn|shrimp|crab|lobster|shellfish|crustacean|jhinga/, "shellfish"],
-  [/\bfish|tuna|salmon|machli/, "fish"],
+  [/pea ?nut|ground ?nut|moongphali|mungfali|singdana|shengdana|मूंगफली|मूँगफली/, "peanut"],
+  [/cashew|kaju|almond|badam|walnut|akhrot|\bpista|pistachio|hazel ?nut|pecan|macadamia|pine ?nut|brazil ?nut|tree ?nut|\bchestnut|dry ?fruits?|dried fruits?|काजू|बादाम|अखरोट|पिस्ता/, "tree_nut"],
+  [/milk|lactose|dairy|ghee|paneer|butter|cream|curd|dahi|cheese|whey|casein|khoya|yogh?urt|mawa|malai|lassi|chaas|mozzarella|\bdoo?dh\b|\bdudh\b|\bvegan\b|दूध|पनीर|दही|मक्खन|घी/, "dairy"],
+  [/wheat|maida|\batta\b|gluten|barley|\brye\b|semolina|suji|sooji|\brava\b|coeliac|celiac|\bgehun?\b|\bflour\b|\bbread\b|\bpasta\b|\bnoodles?\b|\bnaan\b|\broti\b|गेहूं|गेहूँ|मैदा/, "gluten"],
+  [/\bsoy|soya|tofu|edamame|सोया/, "soy"],
+  [/\beggs?\b|\beggless\b|\banda\b|\bande\b|\bvegan\b|अंडा|अंडे/, "egg"],
+  [/prawn|shrimp|crab|lobster|shellfish|crustacean|jhinga|oyster|squid|mussel|\bclam|mollus[ck]|झींगा/, "shellfish"],
+  [/\bfish|tuna|salmon|machli|machhi|anchov|मछली/, "fish"],
   [/sesame|\btil\b/, "sesame"],
   [/mustard|sarson/, "mustard"],
 ];
-// Words around an allergen that don't change which one it is.
-const FILLER = /\b(allergy|allergies|allergic|allergens?|to|intolerant|intolerance|products?|free|sensitivity|sensitive|flour|sauce|seeds?|nuts?|beans?|white|yolk|based|containing|items?)\b/g;
-// "no allergies", "all", "severe", "anything": not the name of anything to block.
-const NOT_AN_ALLERGEN = new RegExp(
-  String.raw`\b(no|none|nil|na|not|any|all|i|am|im|i'm|have|has|of|the|a|an|my|me|food|foods|kinds?|types?|anything|nothing|everything|` +
-  String.raw`severe|severely|mild|mildly|bad|badly|highly|really|very|extremely|mostly|especially|slight|slightly|strong|strongly|deadly|` +
-  String.raw`anaphylaxis|anaphylactic|raw|fresh|cooked|also|too|some|things?|stuff|like|such|as|etc|please|avoid|cant|cannot|can't|eat|` +
-  String.raw`eating|with|without|in|on|it|is|are|be|for|from|contains?|traces?|may|known|just|only|both|plus)\b`, "g");
+/**
+ * Other foods people are allergic to or avoid. The dataset has no label for these, so
+ * they are matched against dish names only, and the preview says they can't be checked.
+ */
+const OTHER_FOODS = `
+water chestnut|curry leaf|bell pepper|black pepper|kidney bean|food colour|food color|artificial colour|gram flour
+coconut|mushroom|onion|garlic|ginger|potato|tomato|brinjal|eggplant|aubergine|capsicum|pepper|chilli|chili|corn|maize|cornflour|celery|lupin
+banana|mango|kiwi|strawberry|pineapple|papaya|avocado|citrus|lemon|lime|orange|apple|peach|plum|cherry|grape|melon|watermelon|berry|fig|date|pomegranate|jackfruit|guava
+cinnamon|turmeric|cumin|clove|cardamom|coriander|fenugreek|methi|asafoetida|hing|saffron|nutmeg|spinach|beetroot|carrot|cauliflower|cabbage|broccoli|radish|cucumber|pumpkin|squash|okra|drumstick|tamarind
+pea|chickpea|chana|lentil|dal|rajma|bean|urad|besan|gram|seed|rice|oat|quinoa|millet|jaggery|sugar|honey|chocolate|cocoa|coffee|tea|caffeine|vinegar|yeast|msg|ajinomoto|preservative|sulphite|sulfite|gelatin|alcohol
+chicken|mutton|lamb|beef|pork|meat|duck
+`.split(/[|\n]/).map((f) => f.trim()).filter(Boolean).sort((a, b) => b.split(" ").length - a.split(" ").length);
+const FOOD_NAME: Record<string, string> = { nariyal: "coconut", kela: "banana", pyaz: "onion", lehsun: "garlic", aloo: "potato", tamatar: "tomato", baingan: "brinjal" };
+
 // The whole entry says there is nothing to block.
-const NOTHING = /^(n\s*[./]?\s*a\.?|none|nil|no|nope|nothing|-+|not applicable|not allergic( to anything)?|no (known )?(food )?allerg(y|ies|ens?))\.?$/;
+const NOTHING = /^(n\s*[./]?\s*a\.?|n|none|nil|no|nope|nothing|-+|not applicable|not allergic( to anything)?|no (known )?(food )?allerg(y|ies|ens?))\.?$/;
+// Two-word names that hide another allergen's word: "peanut butter" is not dairy,
+// "chicken eggs" is not chicken, "butternut" is neither butter nor a nut.
+const COMPOUNDS: [RegExp, string][] = [
+  [/\bshell fish/g, "shellfish"], [/\bsea foods?\b/g, "seafood"], [/\bbutternut( squash)?\b/g, "squash"], [/\bdou?ghnuts?\b|\bdonuts?\b/g, "flour"],
+  [/\bwater chestnuts?\b/g, "waterchestnut"], [/\bcorn ?(?:flour|starch)\b/g, "corn"], [/\begg plants?\b/g, "eggplant"],
+  [/\b(peanut|groundnut|almond|cashew|soy|soya|coconut|sesame|oat|rice|nut|gram|chickpea|corn)\s+(butter|milk|cream|cheese|curd|flour|oil|paste|sauce)\b/g, "$1"],
+  [/\b(?:chicken|hens?|duck|quail)(?:'s)? eggs?\b/g, "egg"],
+  [/\b(?:cows?|cow's|goats?|goat's|buffalo) (milk|cheese)\b/g, "$1"], [/\bice cream\b/g, "cream"],
+  [/\b(soya?) beans?\b/g, "$1"], [/\b(mustard|sesame) seeds?\b/g, "$1"], [/\bto date\b/g, ""],
+];
 // A nut named with its kind ("tree nuts", "cashew nut") is that kind, not the umbrella word.
 const NAMED_NUT = /(tree|pea|ground|cashew|pine|hazel|brazil|betel|areca|macadamia)[\s_-]*nuts?\b/g;
-// "peanut butter", "soy milk", "almond flour": the plant, not dairy or wheat.
-const PLANT_FORM = /\b(peanut|groundnut|almond|cashew|soy|soya|coconut|sesame|oat|rice|nut)\s+(butter|milk|cream|cheese|curd|flour|oil|paste|sauce)\b/g;
-// Two-word names whose first word is not a second allergen: "chicken eggs" is egg, not chicken.
-const COMPOUNDS: [RegExp, string][] = [
-  [/\b(?:chicken|hens?|duck|quail)(?:'s)? eggs?\b/g, "egg"],
-  [/\b(?:cows?|cow's|goats?|goat's|buffalo|whole|skim(?:med)?|full fat|low fat|condensed|powdered) milk\b/g, "milk"],
-  [/\bice cream\b/g, "cream"], [/\bcottage cheese\b/g, "cheese"], [/\bmilk (?:powder|solids|protein)\b/g, "milk"],
-];
 // One entry may list several: "milk & eggs", "Egg, Dairy", "peanuts. mushrooms".
 const SEPARATORS = /[,;/&+|\n.:()]+|\band\b|\bor\b/;
-// Each known allergen's words, whole ("peanuts", "buttermilk"), for taking them out of a phrase.
-const KNOWN_WORDS = ALLERGEN_ROOTS.map(([pattern]) => new RegExp(`[a-z]*(?:${pattern.source})[a-z]*`, "g"));
+// Words that show an unrecognised entry isn't the name of a food: "none that I know of",
+// "not sure", "no special diet", "vegetarian", "null".
+const NOT_A_FOOD = new RegExp(String.raw`(?:^|\s)(?:no|not|none|nil|nill|nothing|never|nah|nope|nahi|nahin|koi|kuch|zero|null|undefined|unknown|idk|don't|dont|doesn't|doesnt|can|cant|can't|` +
+  String.raw`any|anything|everything|all|good|fine|ok|okay|sure|unsure|maybe|veg|vegetarian|nonveg|jain|eggetarian|spicy|oily|food|foods|diet|thanks?|restrictions?|issues?|problems?|true|false|yes|test|other|others|` +
+  String.raw`severe|mild|special|regular|large|combo|coastal|i|i'm|im|my|that|this|with|without|about|please|allergy|allergies|allergic|intolerant|intolerance)(?=\s|$)`);
+
+/** "strawberries" -> "strawberry", "tomatoes" -> "tomato", "curry leaves" -> "curry leaf"; "citrus" stays. */
+const singularFood = (w: string) =>
+  w.endsWith("ies") && w.length > 4 ? `${w.slice(0, -3)}y` : w.endsWith("leaves") ? `${w.slice(0, -3)}f` : /(?:o|ch|sh)es$/.test(w) ? w.slice(0, -2)
+    : w.endsWith("s") && !/(?:ss|us)$/.test(w) && w.length > 3 ? w.slice(0, -1) : w;
 
 /**
- * Every allergen one phrase names. Known ones map to their group; whatever else is named
- * ("coconut" in "peanut coconut") is kept as its own word and matched against dish names,
- * so nothing the user wrote is silently dropped.
+ * Every allergen one phrase names: the ones Twiggy tracks, then other foods. Words around
+ * them ("severe", "since childhood", "disease") are ignored rather than taken for
+ * allergens: an earlier version kept every leftover word, so "no special allergies"
+ * blocked all dishes called "(Special)". A phrase with nothing recognised in it is kept
+ * only if it looks like a food's name ("lupin", "xanthan gum"), and the preview then says
+ * that it can't be checked.
  */
-function allergensIn(piece: string): string[] {
-  const key = piece.trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
+function allergensIn(piece: string, keepUnknown = true): string[] {
+  const key = piece.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[-_]/g, " ").replace(/\s+/g, " ");
   if (!key) return [];
   if (ALLERGEN_ALIASES[key]) return [ALLERGEN_ALIASES[key]];
-  const text = COMPOUNDS.reduce((t, [from, to]) => t.replace(from, to), key.replace(/\bshell fish/g, "shellfish").replace(/\bsea food/g, "seafood").replace(PLANT_FORM, "$1"));
+  const text = COMPOUNDS.reduce((t, [from, to]) => t.replace(from, to), key);
   const found: string[] = [];
   for (const [pattern, allergen] of ALLERGEN_ROOTS) if (pattern.test(text)) found.push(allergen);
   // Umbrella words block everything they cover, the safe reading: "nuts" could mean
   // peanuts or tree nuts; "seafood" covers fish and shellfish.
   if (/\bnuts?\b/.test(text.replace(NAMED_NUT, " "))) found.push("peanut", "tree_nut");
   if (/\bseafoods?\b/.test(text)) found.push("fish", "shellfish");
-  // What is left once the known words are out is something Twiggy has no label for.
-  let rest = text.replace(NAMED_NUT, " ").replace(/\bseafoods?\b/g, " ");
-  for (const known of KNOWN_WORDS) rest = rest.replace(known, " ");
-  rest = rest.replace(/[^a-z' ]/g, " ");
-  const named = (strip: RegExp[]) => strip.reduce((t, re) => t.replace(re, " "), rest).replace(/\s+/g, " ").trim();
-  // "beans" or "seeds" on their own are the allergen, not padding around one.
-  const other = named([FILLER, NOT_AN_ALLERGEN]) || (found.length ? "" : named([/\b(allergy|allergies|allergic|allergens?|to|intolerant|intolerance|free|sensitivity|sensitive)\b/g, NOT_AN_ALLERGEN]));
-  const word = other.replace(/(?<=[a-z]{3})(es|s)$/, "").replace(/\s+/g, "_");
-  return word.length >= 3 ? [...found, word] : found;
+  let rest = ` ${text.replace(/[^\p{L}\p{M}' ]/gu, " ").split(/\s+/).filter(Boolean).map((w) => FOOD_NAME[w] ?? singularFood(w)).join(" ")} `.replace(/ waterchestnut /g, " water chestnut ");
+  for (const food of OTHER_FOODS)
+    if (rest.includes(` ${food} `)) {
+      found.push(food.replace(/ /g, "_"));
+      rest = rest.replaceAll(` ${food} `, " ");
+    }
+  if (found.length) return found;
+  const name = rest.trim();
+  const parts = name.split(" ");
+  return keepUnknown && name && parts.length <= 3 && parts.every((w) => w.length >= 3) && !NOT_A_FOOD.test(key) ? [parts.join("_")] : [];
 }
 
 export function normalizeAllergens(list: string[]): string[] {
   const out: string[] = [];
   for (const entry of list) {
     if (NOTHING.test(entry.trim().toLowerCase())) continue;
-    for (const piece of entry.split(SEPARATORS)) out.push(...allergensIn(piece));
+    // An aside in brackets ("eggs (raw only)", "nuts (carries epipen)") adds only what is recognised.
+    const asides: string[] = [];
+    const main = entry.replace(/\(([^)]*)\)/g, (_m, inner: string) => (asides.push(inner), ", "));
+    for (const piece of main.split(SEPARATORS)) out.push(...allergensIn(piece));
+    for (const piece of asides.flatMap((a) => a.split(SEPARATORS))) out.push(...allergensIn(piece, false));
   }
   return [...new Set(out)];
 }

@@ -100,6 +100,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       city: z.string(),
       applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()), usual_budget: z.number() }),
       ignored_keywords: z.array(z.string()).optional().describe("Query words that match nothing on Twiggy and were ignored, and exclusions such as 'no egg' that search can't apply (check each dish's allergens yourself)"),
+      note: z.string().optional().describe("Present when the results are not matches for what was asked"),
       total_restaurants: z.number(),
       results: z.array(z.object({
         restaurant, eta_minutes: z.number(), min_price: z.number(), matching_dish_count: z.number(),

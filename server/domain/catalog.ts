@@ -75,7 +75,7 @@ export const NOT_SOLD = new Set([
   "naan", "roti", "chapati", "kulcha", "lassi", "chai", "tea", "coffee", "juice", "shake", "milkshake", "smoothie", "icecream",
   "samosa", "pakora", "pakoda", "uttapam", "poha", "pongal", "kheer", "jalebi", "halwa", "kulfi", "falooda", "ladoo", "laddu", "barfi",
   "kofta", "korma", "pulao", "haleem", "nihari", "soup", "omelette", "omelet", "maggi", "frankie", "waffle", "pancake", "donut",
-  "doughnut", "steak", "lasagna", "ramen", "dimsum", "pepperoni", "margherita", "cutlet", "tandoori", "nachos", "hotdog", "falafel",
+  "doughnut", "steak", "lamb", "keema", "rajma", "kadhi", "rasam", "poori bhaji", "thukpa", "spring roll", "cutlets", "salami", "bacon", "sausage", "pork", "beef", "turkey", "duck", "lasagna", "ramen", "dimsum", "pepperoni", "margherita", "cutlet", "tandoori", "nachos", "hotdog", "falafel",
 ]);
 
 /** A search keyword and the one field it is matched against. */
@@ -83,6 +83,19 @@ export type Keyword = { word: string; field: "dish" | "cuisine" | "restaurant" }
 
 // Words used for a different thing in queries than in the catalogue.
 const SYNONYMS: Record<string, string> = { sweet: "dessert", mithai: "dessert", sweets: "dessert", desert: "dessert" };
+// Other spellings and names of what is on the menus, applied to the whole query. Indian dish
+// names have no single spelling, and an unknown word used to be ignored, so "biriyani"
+// returned the whole catalogue.
+const RESPELL: [RegExp, string][] = [
+  [/\b(?:biriyani|briyani|biriani|biryaani|bir?yani)(s?)\b/g, "biryani$1"], [/\bidl[yei]e?(s?)\b/g, "idli$1"], [/\bdos(?:ai|ha)(s?)\b/g, "dosa$1"],
+  [/\b(?:pani ?poori|panipuri|gol ?gapp?[ae]|puchka)s?\b/g, "pani puri"], [/\bbhelpuri\b/g, "bhel puri"], [/\bpav ?bh?aj[iy]\b/g, "pav bhaji"], [/\bwada\b/g, "vada"], [/\bvadapav\b/g, "vada pav"],
+  [/\b(?:panner|panir|paner)\b/g, "paneer"], [/\b(?:kadhai|karahi|kadhahi)\b/g, "kadai"], [/\b(?:daal|dhal)\b/g, "dal"], [/\bmak(?:ha|kha)n[iw](?:ala)?\b/g, "makhani"],
+  [/\b(?:chh?ol[ae]y?)\b/g, "chole"], [/\bbh?atur[ae]s?\b/g, "bhature"], [/\b(?:chil[iy]|chilly|chillie?)\b/g, "chilli"], [/\bmanchuria\b/g, "manchurian"],
+  [/\b(?:sz?ech[uw]an|schezuan|sichuan)\b/g, "schezwan"], [/\b(?:chow ?mein|chowmin)\b/g, "noodles"], [/\bjam(?:oo|u)n(s?)\b/g, "jamun$1"], [/\bras ?mal(?:ai|lai)\b/g, "rasmalai"],
+  [/\b(?:khichuri|khichri|khichadi)\b/g, "khichdi"], [/\bpar(?:an|o)?ntha(s?)\b/g, "paratha$1"], [/\bstreetfood\b/g, "street food"], [/\bsouthindian\b/g, "south indian"], [/\bnorthindian\b/g, "north indian"],
+  [/\bsea food\b/g, "seafood"], [/\bchawal\b/g, "rice"],
+];
+const respell = (text: string) => RESPELL.reduce((t, [from, to]) => t.replace(from, to), text);
 
 // The words of each searchable field, loaded once (the catalogue is static seed data).
 let vocabulary: { dish: string[]; cuisine: string[]; restaurant: string[] } | null = null;
@@ -323,6 +336,11 @@ async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters
   };
 }
 
+/** Ordinary ways to describe a meal. Not dishes, so not finding them on a menu says nothing. */
+const VAGUE = new Set(`light heavy lunch dinner breakfast brunch supper snack starter meal full spicy mild medium hot cold warm cool fresh crispy crunchy creamy rich simple comfort comforting filling hearty
+  evening morning night afternoon midnight late early weekend special usual regular same last time anything everything whatever surprise random recommend recommended suggestion suggest favourite favorite
+  open starter side main course combo pure jain veg gluten free allergic allergy vegetarian vegan home homely style authentic traditional different new other else day date party kid kids child children work
+  they them make made put add send bring choose pick decide option choice item thing stuff bite treat eat meal`.split(/\s+/));
 const NO_NON_VEG = /\b(?:no|not|without|avoid|skip)\s+non[\s-]*veg(?:etarian)?\b|\b(?:no|not|without)\s+nonveg\b/g;
 const NON_VEG = /\bnon[\s-]*veg(?:etarian)?\b|\bnonveg\b/g;
 // "no egg", "without onion", "not too spicy": exclusions the search can't apply.
@@ -331,6 +349,9 @@ const titleCase = (s: string) => s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
 export async function searchRestaurants(db: Queryable, user: UserProfile, f: SearchFilters) {
   f = { ...f, nonveg_only: undefined }; // internal: only the query text can set it
+  if (f.query) f = { ...f, query: respell(f.query.toLowerCase()) };
+  // "sweets" as a cuisine is Desserts.
+  if (f.cuisine) f = { ...f, cuisine: /^(?:sweets?|mithai|deserts?)$/i.test(f.cuisine.trim()) ? "Dessert" : respell(f.cuisine.trim()) };
   const named = f.query ? await namedRestaurants(db, f.query) : { found: [], rest: "" };
   const here = named.found.filter((r) => r.city === user.city);
   const similarHere = (named.unknown?.similar ?? []).filter((r) => r.city === user.city && (f.include_closed || r.is_open));
@@ -367,7 +388,7 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
   // "momos" is on the menu if "momo" is; "fries" is not "Fish Fry".
   const onMenu = (w: string) => v.dish.includes(w) || v.cuisine.includes(w) || (w.endsWith("s") && !w.endsWith("ies") && v.dish.includes(w.slice(0, -1)));
   const tokens = text.replace(/\bice[\s-]*creams?\b/g, " icecream ").split(/[^a-z0-9]+/).filter(Boolean);
-  const notSold = [...new Set(tokens.filter((w) => [w, singular(w), ...spellings(singular(w))].some((x) => NOT_SOLD.has(x)) && !onMenu(w)))];
+  const notSold = [...new Set(tokens.filter((w) => [w, singular(w), w.replace(/es$/, ""), ...spellings(singular(w))].some((x) => NOT_SOLD.has(x)) && !onMenu(w)))];
   if (notSold.length) lead.push(`Twiggy doesn't sell ${notSold.map((w) => (w === "icecream" ? "ice cream" : w)).join(" or ")} in ${user.city}.`);
   let all = keywords(tokens.filter((w) => !notSold.includes(w)).join(" ")).map((w) => SYNONYMS[w] ?? w);
   // "veg" in a query is a filter, not a word to find in dish names ("veg under 200"
@@ -383,6 +404,7 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
   // ignored too, instead of silently searching for everything.
   const foreign = f.query ? (f.query.match(/[^\x00-\x7F\s\p{P}\p{S}]+/gu) ?? []) : [];
   ignored.push(...unknown, ...foreign);
+  const unmatched = [...unknown.filter((w) => !VAGUE.has(w)), ...foreign];
 
   // Nothing is offered as a match when the request can't be met as asked: a restaurant
   // that isn't here, or food Twiggy doesn't sell. The closest options go in the note.
@@ -457,6 +479,10 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
     city: user.city,
     applied_profile: { diet: user.diet, allergens: user.allergens, usual_budget: user.budget },
     ...(ignored.length ? { ignored_keywords: ignored } : {}),
+    // Nothing in the query was recognised, so these are the city's general results, not matches.
+    ...(results.length && !words.length && !named.found.length && unmatched.length
+      ? { note: `Nothing on Twiggy is called ${unmatched.map((w) => `"${w}"`).join(" or ")}, so these are general results, not matches. Say that before suggesting any of them.` }
+      : {}),
     total_restaurants: results.length,
     results: results.slice(0, limit),
     ...(results.length === 0
