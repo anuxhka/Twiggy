@@ -90,7 +90,13 @@ export function App() {
   }, []);
 
   // Another tab logged in as someone else, or logged out: start again as whoever is logged in now.
-  useEffect(() => (user ? watchLogin(() => window.location.reload()) : undefined), [user?.id]);
+  useEffect(() => {
+    if (!user) return;
+    return watchLogin(() => {
+      forgetChat(user.id); // as when logging out here: nothing of this person stays in the tab
+      window.location.reload();
+    });
+  }, [user?.id]);
 
   const goTo = (id: Tab) => {
     setTab(id);

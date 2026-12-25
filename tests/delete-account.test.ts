@@ -77,6 +77,21 @@ it("removes every trace of the person, logs them out everywhere, and leaves frie
   expect((await signup("asha")).token).toBeTruthy(); // the email is free again
 });
 
+it("a placed group order still adds up after a friend deletes their account", async () => {
+  const h = await signup("groupHost"), friend = await signup("leaver");
+  const g = (await call("POST", "/groups", h.token, {})).body.group_id;
+  await call("PUT", `/groups/${g}/items`, h.token, { dish_id: "D0001", quantity: 1 });
+  await call("PUT", `/groups/${g}/items`, friend.token, { dish_id: "D0001", quantity: 2 });
+  const { confirmation_id } = (await call("POST", `/groups/${g}/preview`, h.token)).body;
+  expect((await call("POST", `/groups/${g}/place`, h.token, { confirmation_id })).status).toBe(201);
+  const before = (await call("GET", `/groups/${g}`, h.token)).body;
+  expect((await call("DELETE", "/me", friend.token, { password: PASSWORD })).status).toBe(200);
+  const after = (await call("GET", `/groups/${g}`, h.token)).body;
+  expect([after.total, after.restaurants]).toEqual([before.total, before.restaurants]);
+  expect(after.members.map((m: any) => [m.name, m.subtotal])).toEqual([["groupHost", 343], ["Deleted account", 686]]);
+  expect(JSON.stringify(after)).not.toContain("leaver");
+});
+
 it("needs the right password, and a wrong one doesn't log the person out", async () => {
   const u = await signup("wrongpw");
   expect((await call("DELETE", "/me", u.token, { password: "not-it" })).status).toBe(403);

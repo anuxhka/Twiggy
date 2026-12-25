@@ -25,7 +25,7 @@ vi.mock("../server/domain/weather.js", () => ({ currentWeather: async () => null
 
 import type { Db } from "../server/db/client.js";
 import type { UserProfile } from "../server/domain/profile.js";
-import { amountQuestion, runGenieTurn, type GenieEvent } from "../server/agent/genie.js";
+import { amountQuestion, PLAIN_QUESTION, runGenieTurn, type GenieEvent } from "../server/agent/genie.js";
 import { isAffirmative, isNegative, parsePriceCap } from "../server/agent/intent.js";
 import { testDb, testUser } from "./helpers.js";
 
@@ -88,19 +88,24 @@ describe("the happy path still works", () => {
 });
 
 describe("no order without a real yes", () => {
-  it.each(["do not place it", "don’t place it", "did you place it?", "ok, what's the total?", "not sure", "yes, with extra cheese", "ok later"])(
-    "'%s' does not place the order",
-    async (reply) => {
-      await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
-      await turn(reply, placeLast, say("Placed"));
-      expect(placed()).toHaveLength(0);
-    },
-  );
+  it.each(["do not place it", "don’t place it", "not sure"])("'%s' withdraws the order", async (reply) => {
+    await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
+    await turn(reply, placeLast, say("Placed"));
+    expect(placed()).toHaveLength(0);
+  });
+  // Unclear replies: if the model tries to place the order anyway, the code shows it again and asks.
+  it.each(["did you place it?", "ok, what's the total?", "yes, with extra cheese", "ok later"])("'%s' does not place the order", async (reply) => {
+    await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
+    await turn(reply, placeLast);
+    expect(placed()).toHaveLength(0);
+    expect(finalText()).toBe(PLAIN_QUESTION);
+    expect(previews()).toHaveLength(1);
+  });
 
   it("above ₹2,000, two questions starting with 'ok' are not two confirmations", async () => {
     await turn("seven dosas", addAndPreview(7), say("₹2401 total. Place it?"));
     await turn("ok, is it spicy?", say("Mildly."));
-    await turn("ok, how long will it take?", placeLast, say("Placed"));
+    await turn("ok, how long will it take?", placeLast);
     expect(placed()).toHaveLength(0);
   });
 });
@@ -279,7 +284,7 @@ describe("a yes only confirms what reached the user", () => {
     signal = undefined;
     await turn("yes", placeLast, say("Let me show you the order first."));
     expect(placed()).toHaveLength(0);
-    expect(refusedBy()[0]).toMatch(/No order preview has been shown/);
+    expect(refusedBy()[0]).toMatch(/There is no current order preview/);
   });
 
   it("nor is one whose turn the browser left before it ended", async () => {
@@ -289,7 +294,7 @@ describe("a yes only confirms what reached the user", () => {
     signal = undefined;
     await turn("yes", placeLast, say("Let me show you the order first."));
     expect(placed()).toHaveLength(0);
-    expect(refusedBy()[0]).toMatch(/No order preview has been shown/);
+    expect(refusedBy()[0]).toMatch(/There is no current order preview/);
   });
 
   it("nor one the browser says it never displayed", async () => {
@@ -306,9 +311,12 @@ describe("a yes only confirms what reached the user", () => {
   it("a yes that doesn't directly follow the preview is not a yes to it", async () => {
     await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
     await turn("how long will it take", say("About 38 minutes. Want something faster instead?"));
-    await turn("yes", placeLast, say("Here is the order again."));
+    await turn("yes", placeLast); // the code shows the order again and asks; the model has nothing more to say
     expect(placed()).toHaveLength(0);
     expect(refusedBy()[0]).toMatch(/doesn't directly follow/);
+    expect(finalText()).toBe(PLAIN_QUESTION);
+    await turn("yes", placeLast, say("Placed!"));
+    expect(placed()).toHaveLength(1);
   });
 
   it("a yes whose reply failed can simply be said again", async () => {
@@ -324,7 +332,7 @@ describe("a yes only confirms what reached the user", () => {
     expect(placed()).toHaveLength(0);
     await turn("yes", placeLast, say("There's nothing to place."));
     expect(placed()).toHaveLength(0);
-    expect(refusedBy()[0]).toMatch(/No order preview has been shown/);
+    expect(refusedBy()[0]).toMatch(/There is no current order preview/);
   });
 });
 
@@ -345,7 +353,8 @@ describe("above ₹2,000 the code asks for the amount itself", () => {
   it("'yes, confirm ₹2,401' answers it; a different amount does not", async () => {
     await turn("7 mysore masala dosas", addAndPreview(7), say("₹2,401 total. Place it?"));
     await turn("yes");
-    await turn("yes, confirm ₹2,000", placeLast, say("That isn't the total. It's ₹2,401."));
+    await turn("yes, confirm ₹2,000", placeLast);
+    expect((previews()[0] as { preview: { total: number } }).preview.total).toBe(2401); // shown again on the card
     expect(placed()).toHaveLength(0);
     await turn("show me again", () => ({ calls: [{ name: "preview_order" }] }), say("₹2,401 total. Place it?"));
     await turn("yes");
@@ -442,5 +451,106 @@ describe("price limits: a number that could buy a dish is a price", () => {
     "something healthy under 500 calories", "less than 400 kcal", "under 30m", "deliver in 20 to 30", "items 3 and 15", "within 90",
   ])("'%s' is not a price limit", (text) => {
     expect(parsePriceCap(text)).toBeNull();
+  });
+});
+
+// Fifth review (24 Dec): the gate told the model to ask, then refused the answer, so an
+// unusual yes took three more. Now the code asks, and the next yes counts.
+describe("an unclear yes costs one more yes, not two", () => {
+  it.each(["yes, I'd love that one", "ok go for the dosa then", "yes, wrap it up nicely"])("'%s', then 'yes'", async (reply) => {
+    await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
+    await turn(reply, placeLast);
+    expect(placed()).toHaveLength(0);
+    expect(previews()).toHaveLength(1); // the order card is shown again, with its buttons
+    seen = lastPreviewId!;
+    await turn("yes", placeLast, say("Placed!"));
+    expect(placed()).toHaveLength(1);
+  });
+  it("above ₹2,000 the amount is still confirmed once more after that", async () => {
+    await turn("7 mysore masala dosas", addAndPreview(7), say("₹2,401 total. Place it?"));
+    await turn("yes, wrap it up nicely", placeLast);
+    await turn("yes");
+    expect(finalText()).toBe(amountQuestion(2401));
+    expect(placed()).toHaveLength(0);
+    await turn("yes", placeLast, say("Placed!"));
+    expect(placed()).toHaveLength(1);
+  });
+  it("a 'no' to that question withdraws the order", async () => {
+    await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
+    await turn("yes, wrap it up nicely", placeLast);
+    await turn("no", say("Okay, I've dropped it."));
+    await turn("yes", placeLast, say("There's nothing to place."));
+    expect(placed()).toHaveLength(0);
+  });
+  it("doesn't count if the browser had left before the question went out", async () => {
+    await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
+    const gone = new AbortController();
+    signal = gone.signal;
+    await turn("yes, wrap it up nicely", (m) => { gone.abort(); return placeLast(m); });
+    signal = undefined;
+    await turn("yes", placeLast);
+    expect(placed()).toHaveLength(0);
+    expect(finalText()).toMatch(/^Just to be sure/);
+  });
+  it("an expired preview is made afresh in the same turn, so one more yes is enough", async () => {
+    await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
+    const old = lastPreviewId;
+    await db.query("UPDATE order_confirmations SET expires_at = now() - interval '1 minute' WHERE id = $1", [old]);
+    await db.query("UPDATE chat_sessions SET state = jsonb_set(state, '{pending,preview,expires_at}', '\"2020-01-01T00:00:00.000Z\"') WHERE id = $1", [sessionId]);
+    await turn("yes, wrap it up nicely", placeLast, () => ({ calls: [{ name: "preview_order" }] }), say("Here it is again: ₹343. Place it?"));
+    expect(placed()).toHaveLength(0);
+    expect(lastPreviewId).not.toBe(old);
+    await turn("yes", placeLast, say("Placed!"));
+    expect(placed()).toHaveLength(1);
+  });
+  it("null arguments from the model are treated as none", async () => {
+    await turn("a mysore masala dosa", () => ({ calls: [{ name: "add_to_cart", args: { dish_id: "D0001", quantity: null } }, { name: "preview_order", args: null as never }] }), say("₹343 total. Place it?"));
+    expect(previews()).toHaveLength(1);
+  });
+});
+
+describe("price limits in ordinary words", () => {
+  it.each([
+    ["nothing over 300", 300], ["300 max please", 300], ["max of 300", 300], ["don't spend more than 300", 300], ["my limit is 300", 300], ["300 or under", 300], ["increase my budget to 800", 800],
+    ["i don't want to pay more than ₹300", 300], ["it shouldn't cross 300", 300], ["i only have 300", 300], ["i can spend 400", 400], ["300 tops", 300], ["cap it at 300", 300], ["never more than 300", 300],
+    // Sixth review: a word after a small amount turned the limit into a count of things.
+    ["a snack under 80 yaar", 80], ["something under 80 that is filling", 80], ["80 ke andar kuch", 80], ["under 80 veg snack", 80], ["get me a dessert under 80 quickly", 80],
+    ["max price 300", 300], ["maximum spend of 300", 300], ["my budget for tonight is 400", 400], ["budget for two is 800", 800], ["keep the total to 500", 500], ["i have 300 left", 300], ["we have 800 between us", 800], ["no deal above 300", 300], ["i can't deal with more than 300", 300], ["i can't really spend more than 300", 300],
+    ["300 se zyada nhi", 300], ["300 ka budget", 300], ["something nice, 300 max, delivered in 20 min", 300], ["order from Dosa House 41 under 300", 300],
+  ])("'%s' -> %d", (text, cap) => {
+    expect(parsePriceCap(text)).toBe(cap);
+  });
+  it.each(["i'm not too worried if it goes over 300", "it's no big deal if it's over 300", "not a big problem if it crosses 300", "i don't really mind if it goes over 300", "i don't mind if it's over 300", "it doesn't matter if it is above 300", "no problem if it goes over 300", "i have 500 loyalty points", "max 12 idlis", "maximum 20 plates", "max 10 dosas", "up to 5 plates", "nothing under 300", "not less than 300", "over 300 is fine", "more than 300", "i have 2 kids", "i have 300 guests", "order 300 idlis", "no limit", "can i pay 300 later"])(
+    "'%s' is not a price limit", (text) => {
+      expect(parsePriceCap(text)).toBeNull();
+    });
+  it("through Genie: a limit below every dish is still a limit", async () => {
+    await turn("a snack under 80 yaar", addAndPreview(), say("Nothing is that cheap; this one is ₹343. Spend more?"));
+    expect(previews()).toHaveLength(0);
+  });
+  it("through Genie: 'nothing over 300' holds back a ₹343 preview", async () => {
+    await turn("a dosa, nothing over 300", addAndPreview(), say("Nothing fits under ₹300; this one is ₹343. Spend more?"));
+    expect(previews()).toHaveLength(0);
+  });
+});
+
+// Seen in the 24 Dec eval run: "something nice" got "I can only suggest dishes Twiggy actually sells".
+it("the cart panel follows the preview, and a refused order", async () => {
+  const carts = () => events.filter((e) => e.type === "cart").map((e) => (e as { cart: { total: number } }).cart.total);
+  await turn("a mysore masala dosa", addAndPreview(), say("₹343 total. Place it?"));
+  await db.query("UPDATE cart_items SET quantity = 3 WHERE user_id = $1", [user.id]); // another tab
+  await turn("yes", placeLast, () => ({ calls: [{ name: "preview_order" }] }), say("It's ₹1,029 now. Place it?"));
+  expect(placed()).toHaveLength(0);
+  expect(carts()).toEqual([1029, 1029]);
+});
+
+describe("replies", () => {
+  it("a reply that keeps inventing dishes becomes a question about what is open", async () => {
+    await turn("something nice", say("How about a Cheesy Margherita Pizza?"), say("How about Garlic Naan?"));
+    expect(finalText()).toMatch(/^What are you in the mood for\? Open near you right now: .*(?:North|South) Indian.* and .*\. Name a cuisine or a dish/);
+  });
+  it("has no emojis, and keeps everything else", async () => {
+    await turn("hi", say("Enjoy your dinner! \u{1F35C} ₹228 for 2, \u2764\uFE0F ~37 min \u{1F44D}\u{1F3FD}"));
+    expect(finalText()).toBe("Enjoy your dinner! ₹228 for 2, ~37 min");
   });
 });

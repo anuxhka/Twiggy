@@ -54,7 +54,8 @@ const DENIED_AFTER = new RegExp(
   [
     String.raw`\b(?:don't|doesn't|do not|does not|didn't|did not)\s+(?:currently\s+|actually\s+|really\s+)?(?:have|sell|serve|offer|carry|do|make|see|find|stock)`,
     String.raw`\b(?:can't|cannot|couldn't|could not|unable to|wasn't able to|not able to|won't|will not)\s+(?:find|see|get|locate|add|order|offer)`,
-    String.raw`\b(?:no|neither|nor|without|not)`,
+    // "Why not Chicken Fried Rice?" suggests it; "Instead of pizza, how about..." doesn't.
+    String.raw`\b(?:no|neither|nor|without|(?<!\bwhy )not|instead of|rather than|in place of)`,
   ].join("|").replace(/^/, "(?:").concat(")$"),
 );
 const DENIED_BEFORE = /^(?:(?:is|are|was|were)\s+(?:not|currently not|no longer|un)\s*|(?:isn't|aren't|wasn't|weren't)\s+)(?:currently\s+)?(?:available|on\s+(?:the|our|any|their)?\s*menu|on twiggy|sold|served|offered|safe)|^(?:is|are)\s+(?:unavailable|out of stock)|^(?:unavailable|out of stock)/;

@@ -43,6 +43,13 @@ async function user(profile: object): Promise<Call> {
     return { ok: !r.isError, text: (r.content as { text: string }[])[0]!.text, data: r.structuredContent };
   };
 }
+/** One shared user per profile, for tests that only search: the token endpoint allows 120 a minute. */
+const lookers = new Map<string, Promise<Call>>();
+const looker = (profile: object) => {
+  const key = JSON.stringify(profile);
+  if (!lookers.has(key)) lookers.set(key, user(profile));
+  return lookers.get(key)!;
+};
 const order = async (call: Call) => {
   const p = await call("preview_order");
   return call("place_order", { confirmation_id: p.data.confirmation_id, ...(p.data.high_value ? { acknowledge_total: p.data.total } : {}) });
@@ -403,6 +410,145 @@ describe("search: other spellings and unknown words", () => {
   });
   it("'sweets' works as a cuisine", async () => {
     const call = await user({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
-    for (const r of (await call("search_restaurants", { cuisine: "sweets" })).data.results) expect(r.restaurant.cuisine).toBe("Desserts");
+    const { results } = (await call("search_restaurants", { cuisine: "sweets" })).data;
+    expect(results.length).toBeGreaterThan(0);
+    for (const r of results) expect(r.restaurant.cuisine).toBe("Desserts");
+  });
+  it("a misspelt cuisine works in any case", async () => {
+    const call = await user({ diet: "nonveg", allergens: [], city: "Hyderabad", budget: 500 });
+    for (const cuisine of ["Biriyani", "biriyani", "BIRYANI"]) {
+      const { results } = (await call("search_restaurants", { cuisine })).data;
+      expect(results.length, cuisine).toBeGreaterThan(0);
+      for (const r of results) expect(r.restaurant.cuisine).toBe("Biryani");
+    }
+  });
+});
+
+// Fifth review (24 Dec): every word had to be in ONE dish name, so naming two dishes found nothing.
+describe("two dishes in one search", () => {
+  const names = (r: any): string[] => [...new Set<string>(r.top_dishes.map((d: any) => d.name.replace(/ \(.*/, "")))];
+  it.each([
+    ["butter chicken and jeera rice", ["Butter Chicken", "Jeera Rice"]],
+    ["butter chicken, jeera rice", ["Butter Chicken", "Jeera Rice"]],
+    ["butter chicken jeera rice", ["Butter Chicken", "Jeera Rice"]],
+    ["masala dosa + medu vada", ["Masala Dosa", "Medu Vada"]],
+    ["gulab jamun and rasmalai", ["Gulab Jamun", "Rasmalai"]],
+    ["pav bhaji or vada pav", ["Pav Bhaji", "Vada Pav"]],
+  ])("'%s' puts places selling both first", async (query, both) => {
+    const call = await looker({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    const { results, note } = (await call("search_restaurants", { query })).data;
+    expect(results.length).toBeGreaterThan(0);
+    expect(names(results[0])).toEqual(expect.arrayContaining(both));
+    expect(note).toMatch(/Read as separate requests:.*all of them, so one order can cover it/);
+  });
+  it("says when no one place sells both, and when one of them is unsafe or not sold", async () => {
+    const any = await looker({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    expect((await any("search_restaurants", { query: "masala dosa and butter chicken" })).data.note).toContain("No single restaurant here sells all of them");
+    const brownie = (await any("search_restaurants", { query: "brownie with ice cream" })).data;
+    expect(brownie.note).toContain("doesn't sell ice cream");
+    expect(names(brownie.results[0])).toContain("Chocolate Brownie");
+    const veg = await looker({ diet: "veg", allergens: ["dairy"], city: "Bengaluru", budget: 500 });
+    const half = (await veg("search_restaurants", { query: "butter chicken and jeera rice" })).data;
+    expect(half.note).toMatch(/butter chicken is sold here but not safe for this user: .*dairy/);
+    for (const r of half.results) for (const d of r.top_dishes) expect(d.name).toMatch(/^Jeera Rice/);
+  });
+  // Sixth review (24 Dec): "veg" in one dish hid the other, and the note said it wasn't there.
+  it.each([
+    ["nonveg", "Hyderabad", "veg biryani and chicken biryani", [/Veg Dum|Paneer/, /Chicken Biryani/]],
+    ["nonveg", "Hyderabad", "veg and chicken biryani", [/Veg Dum|Paneer/, /Chicken Biryani/]],
+    ["nonveg", "Hyderabad", "chicken or mutton biryani", [/Chicken Biryani/, /Mutton Biryani/]],
+    ["nonveg", "Hyderabad", "paneer, chicken and egg biryani", [/Paneer Biryani/, /Chicken Biryani/, /Egg Biryani/]],
+    ["nonveg", "Hyderabad", "chicken and veg biryani", [/Chicken Biryani/, /Veg Dum|Paneer/]],
+    ["nonveg", "Hyderabad", "veg and non veg biryani", [/Veg Dum|Paneer/, /Chicken|Mutton/]],
+    ["nonveg", "Hyderabad", "chicken biryani and something veg", [/Chicken Biryani/, /Veg|Paneer/]],
+    ["nonveg", "Bengaluru", "veg hakka noodles and kung pao chicken", [/Hakka Noodles/, /Kung Pao/]],
+    ["nonveg", "Bengaluru", "veg hakka noodles kung pao chicken", [/Hakka Noodles/, /Kung Pao/]],
+    ["nonveg", "Mumbai", "fish fry and veg thali", [/Fish Fry/, /Veg Thali/]],
+    ["eggetarian", "Bengaluru", "veg manchurian and egg fried rice", [/Veg Manchurian/, /Egg Fried Rice/]],
+  ] as [string, string, string, RegExp[]][])("%s in %s: '%s' finds both", async (diet, city, query, both) => {
+    const call = await looker({ diet, allergens: [], city, budget: 500 });
+    const { results, note } = (await call("search_restaurants", { query })).data;
+    expect(results.length).toBeGreaterThan(0);
+    for (const dish of both) expect(names(results[0]).some((n) => dish.test(n)), `${dish} in ${names(results[0])}`).toBe(true);
+    expect(note).toMatch(/all of them, so one order can cover it/);
+    expect(note).not.toMatch(/matches|not safe|nothing meets/);
+  });
+  // Seventh review (24 Dec): "biryani" borrowed the "paneer" of the next dish, so every biryani
+  // but Paneer Biryani was hidden and the note said none was safe.
+  it.each([
+    ["nonveg", ["tree_nut"], "Hyderabad", "biryani and chilli paneer", /Chicken|Mutton|Egg/],
+    ["veg", [], "Mumbai", "biryani and butter chicken", /Veg Dum|Paneer/],
+    ["eggetarian", ["soy"], "Chennai", "1 biryani, 1 butter chicken", /Biryani/],
+    ["veg", [], "Hyderabad", "biryani and egg biryani", /Veg Dum|Paneer/],
+    ["veg", [], "Hyderabad", "paneer and crab masala", /Paneer/],
+  ] as [string, string[], string, string, RegExp][])("%s without %j in %s: '%s' still offers the safe one", async (diet, allergens, city, query, safe) => {
+    const call = await looker({ diet, allergens, city, budget: 500 });
+    const { results, note } = (await call("search_restaurants", { query })).data;
+    expect(results.length).toBeGreaterThan(0);
+    expect(names(results[0]).some((n) => safe.test(n)), names(results[0]).join(", ")).toBe(true);
+    expect(note).not.toMatch(/biryani biryani|biryani egg biryani|biryani paneer|biryani chicken/);
+  });
+  // Eighth review (24 Dec): with nothing to offer, one dish's reason was given for both.
+  it("gives each dish its own reason when none can be ordered", async () => {
+    const jain = await looker({ diet: "jain", allergens: [], city: "Chennai", budget: 500 });
+    const { results, when_nothing_matches } = (await jain("search_restaurants", { query: "masala dosa and jeera rice" })).data;
+    expect(results).toHaveLength(0);
+    expect(when_nothing_matches.note).toMatch(/masala dosa is sold here but not safe for this user: .*Jain/);
+    expect(when_nothing_matches.note).toContain("jeera rice is sold only at places that are closed right now");
+  });
+  it("two whole names in a row are two dishes beside a third one as well", async () => {
+    const call = await looker({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    const { note } = (await call("search_restaurants", { query: "butter chicken jeera rice and gulab jamun" })).data;
+    expect(note).toContain("Read as separate requests: butter chicken; jeera rice; gulab jamun.");
+    expect(note).not.toMatch(/Nothing here matches/);
+    // Two names that share a word.
+    for (const query of ["butter chicken chettinad chicken", "chilli paneer kadai paneer"]) expect((await call("search_restaurants", { query })).data.results.length, query).toBeGreaterThan(0);
+  });
+  it("numbers between dishes separate them too", async () => {
+    const call = await looker({ diet: "nonveg", allergens: [], city: "Hyderabad", budget: 500 });
+    for (const query of ["2 veg biryani 2 chicken biryani", "1 veg 1 non veg biryani", "one veg biryani one chicken biryani"]) {
+      const { results, note } = (await call("search_restaurants", { query })).data;
+      expect(note, query).toContain("all of them, so one order can cover it");
+      expect(names(results[0]).some((n) => /Veg Dum|Paneer/.test(n)) && names(results[0]).some((n) => /Chicken|Mutton/.test(n)), query).toBe(true);
+    }
+  });
+  it("'veg' on its own, or about the only dish, is still a filter for everything", async () => {
+    const call = await looker({ diet: "nonveg", allergens: [], city: "Hyderabad", budget: 500 });
+    for (const query of ["veg biryani", "biryani, veg", "veg, something spicy", "no non veg"]) {
+      const { results } = (await call("search_restaurants", { query })).data;
+      expect(results.length, query).toBeGreaterThan(0);
+      for (const r of results) for (const d of r.top_dishes) expect(d.veg_type, `${query}: ${d.name}`).toBe("veg");
+    }
+  });
+  it("says that a filter ruled a dish out, not that it isn't sold", async () => {
+    const call = await looker({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    expect((await call("search_restaurants", { query: "butter chicken and jeera rice", veg_only: true })).data.note).toContain("butter chicken is sold here, but nothing meets the vegetarian filter");
+  });
+  it("one dish name is still one dish", async () => {
+    const call = await looker({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    for (const query of ["masala dosa", "paneer butter masala", "chilli paneer"]) expect((await call("search_restaurants", { query })).data.note, query).toBeUndefined();
+  });
+  it("spring rolls aren't sold, and a chilly evening isn't a chilli dish", async () => {
+    const call = await looker({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    expect((await call("search_restaurants", { query: "spring rolls" })).data.when_nothing_matches.note).toContain("doesn't sell spring rolls");
+    const evening = (await call("search_restaurants", { query: "something for a chilly evening" })).data;
+    expect(evening.results.some((r: any) => r.top_dishes.some((d: any) => !/chilli/i.test(d.name)))).toBe(true);
+  });
+});
+
+describe("allergies to other foods, by the names menus use", () => {
+  it.each([
+    [["aloo"], "aloo paratha", /Aloo Paratha/], [["potato"], "aloo paratha", /Aloo Paratha/], [["potatoes"], "masala dosa", /Masala Dosa/],
+    [["chillies"], "chilli paneer", /Chilli Paneer/], [["chili"], "chilli paneer", /Chilli Paneer/], [["mirchi"], "chilli paneer", /Chilli Paneer/],
+    [["lentils"], "dal makhani", /Dal Makhani/], [["chole"], "chole bhature", /Chole/], [["rice"], "lemon rice", /Lemon Rice/], [["jeera"], "jeera rice", /Jeera Rice/], [["cumin"], "jeera rice", /Jeera Rice/], [["cocoa"], "brownie", /Brownie/], [["black gram"], "medu vada", /Medu Vada/], [["red gram"], "idli sambar", /Idli Sambar/], [["mirch"], "chilli paneer", /Chilli Paneer/], [["aaloo"], "aloo paratha", /Aloo Paratha/], [["meat"], "butter chicken", /Butter Chicken/],
+  ])("%j: '%s' is refused", async (allergens, query, name) => {
+    // Someone without the allergy finds the dish; the allergic user can neither find it nor add it by id.
+    const free = await looker({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    const dish = (await free("search_restaurants", { query })).data.results.flatMap((r: any) => r.top_dishes).find((d: any) => name.test(d.name));
+    expect(dish).toBeTruthy();
+    const call = await looker({ diet: "nonveg", allergens, city: "Bengaluru", budget: 500 });
+    const found = (await call("search_restaurants", { query })).data;
+    for (const r of found.results) for (const d of r.top_dishes) expect(d.name).not.toMatch(name);
+    await refused(call("add_to_cart", { dish_id: dish.id }), /^ALLERGEN_CONFLICT/);
   });
 });

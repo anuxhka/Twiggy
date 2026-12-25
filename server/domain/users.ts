@@ -8,7 +8,7 @@ import bcrypt from "bcryptjs";
 import type { Db, Queryable } from "../db/client.js";
 import { lockCart } from "./cart.js";
 import { config } from "../config.js";
-import { resolveAddress, type ProfileInput, type UserProfile, type Diet } from "./profile.js";
+import { resolveAddress, storedAllergens, type ProfileInput, type UserProfile, type Diet } from "./profile.js";
 
 interface UserRow {
   id: string; email: string; name: string; diet: Diet; allergens: string[]; budget: number;
@@ -24,7 +24,7 @@ export function toProfile(row: UserRow): UserProfile {
     email: row.email,
     name: row.name,
     diet: row.diet,
-    allergens: row.allergens,
+    allergens: storedAllergens(row.allergens),
     budget: row.budget,
     city: row.city,
     address: { line: row.address_line, flat: row.address_flat, locality: row.locality, lat: row.lat, lng: row.lng },

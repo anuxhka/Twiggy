@@ -20,10 +20,14 @@ const ORDER_TOOLS = new Set(["place_order", "track_order", "cancel_order"]);
 /**
  * A preview's Yes/No are live only while it is the newest preview, its reply has finished,
  * and the user has not moved on: any later user message (a "no", a new question, a typed "yes")
- * or a later placed order answers it. Tracking or cancelling an older order is not an answer.
+ * or a later placed order answers it. Tracking or cancelling an older order is not an answer,
+ * and neither is a message that failed before Genie did anything ("Can't reach Twiggy… try
+ * again"): the buttons stay, to try again with. A reply cut off halfway may have ordered, so
+ * that one does count.
  */
 export function previewAnswered(turns: Turn[], i: number): boolean {
-  return turns.slice(i + 1).some((t) => t.role === "user" || (t.role === "assistant" && t.orderFrom === "place_order"));
+  const failed = (t?: Turn) => t?.role === "assistant" && t.done && !!t.error && t.error !== CUT_OFF && !t.text && t.tools.length === 0;
+  return turns.some((t, k) => k > i && (t.role === "user" ? !failed(turns[k + 1]) : t.orderFrom === "place_order"));
 }
 
 /** Which order tool produced an `order` event: the latest such tool call in the turn so far. */
@@ -172,7 +176,8 @@ export function ChatScreen({ user, active = true }: { user: User; active?: boole
 
   async function send(message: string) {
     const msg = message.trim();
-    if (!msg || busy) return;
+    // The ref as well as `busy`: two clicks in the same instant both still see busy=false.
+    if (!msg || busy || inflight.current) return;
     setText("");
     setBusy(true);
     setAnnouncement("");
@@ -316,7 +321,7 @@ export function ChatScreen({ user, active = true }: { user: User; active?: boole
                   )}
                   {t.done && !t.preview && !t.order && <DishCards dishes={dishesFromTools(t.tools)} onCart={setCart} />}
                   {t.preview && <PreviewCard p={t.preview} onAnswer={send} disabled={busy || i !== lastPreviewIndex || !t.done || previewAnswered(turns, i)} />}
-                  {t.order && <OrderTracker initial={t.order} />}
+                  {t.order && <OrderTracker key={t.order.order_id} initial={t.order} />}
                   {t.error && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{t.error}</p>}
                 </div>
               ),

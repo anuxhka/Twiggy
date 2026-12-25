@@ -58,6 +58,8 @@ interface PendingConfirmation {
    * them through when the first one's reply had failed and the question was never shown.
    */
   askedAgain?: number;
+  /** The preview as it was shown, to show again when a yes was unclear. */
+  preview?: unknown;
   /** A turn in which the user said yes to this preview but no order followed (a failed or stray reply): their next yes is a retry. */
   keptOpen?: number;
 }
@@ -66,6 +68,8 @@ interface PendingConfirmation {
 const lastOffered = (p: PendingConfirmation) => Math.max(p.turn, p.askedAgain ?? 0, p.keptOpen ?? 0);
 
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+/** Asked when the reply to a preview wasn't a clear yes. The preview card is shown again with it, so the order isn't spelled out twice. */
+export const PLAIN_QUESTION = "Just to be sure: shall I place this order? (yes/no)";
 /** Asked by the code, not the model, so it can't be reworded, cut off or skipped. */
 export const amountQuestion = (total: number) =>
   `This order comes to ${rupees(total)}, which is above ₹2,000, so I'm checking once more. Shall I place it for ${rupees(total)}? (yes/no)`;
@@ -151,6 +155,16 @@ async function catalogueNames(db: Db) {
   return nameCache;
 }
 
+/** Shown when the model keeps naming dishes Twiggy doesn't sell: a question the user can answer, from what is open. */
+async function askForACuisine(db: Db, city: string) {
+  const { rows } = await db.query<{ cuisine: string }>("SELECT DISTINCT cuisine FROM restaurants WHERE city = $1 AND is_open ORDER BY cuisine", [city]);
+  const open = rows.map((r) => r.cuisine);
+  return `What are you in the mood for? ${open.length ? `Open near you right now: ${open.length > 1 ? `${open.slice(0, -1).join(", ")} and ` : ""}${open.at(-1)}. ` : ""}Name a cuisine or a dish and I'll search the menus for you.`;
+}
+
+/** Twiggy's replies carry no emojis; the model adds one now and then. */
+const withoutEmoji = (text: string) => text.replace(/ ?(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200D|\uFE0F)+/gu, "");
+
 /** Keeps the last messages, cut at a user message so tool calls and results stay paired. */
 function trimHistory(messages: Message[]) {
   if (messages.length <= HISTORY_LIMIT) return messages;
@@ -159,19 +173,25 @@ function trimHistory(messages: Message[]) {
   return messages.slice(start);
 }
 
+// The two refusals after which the code shows the order again and asks (see runTurn). Left to
+// the model, its own "please confirm" didn't count as the open question, so the user's next
+// yes was refused as well.
+const UNCLEAR_YES = "ORDER_GATE: The user's latest message is not a clear yes. Twiggy is showing them the order again and asking.";
+const LATE_YES = "ORDER_GATE: The user's yes doesn't directly follow the order preview (other messages came in between), so it may be answering something else. Twiggy is showing them the order again and asking.";
+
 /**
  * The order gate. Returns null to allow the call (possibly with rewritten args),
  * or a refusal message that is handed back to the model as the tool result.
  */
 export function gatePlaceOrder(state: SessionState, userText: string, args: Record<string, unknown>): string | null {
   const p = state.pending;
-  if (!p) return "ORDER_GATE: No order preview has been shown to the user yet. Call preview_order and show it first.";
+  if (!p) return "ORDER_GATE: There is no current order preview (none was shown, or it expired or was withdrawn). Call preview_order and show it first.";
   if (p.turn >= state.turn)
     return "ORDER_GATE: You just created this preview. Show it to the user and wait for their yes in the next message.";
   if (!isAffirmative(userText, p.total))
-    return "ORDER_GATE: The user's latest message is not a clear yes. Ask them to confirm the previewed order.";
+    return UNCLEAR_YES;
   if (lastOffered(p) !== state.turn - 1)
-    return "ORDER_GATE: The user's yes doesn't directly follow the order preview (other messages came in between), so it may be answering something else. Call preview_order again, show it, and wait for their yes.";
+    return LATE_YES;
   if (args.confirmation_id !== p.id)
     return `ORDER_GATE: Use the confirmation_id from the latest preview (${p.id}).`;
   if (state.priceCap != null && p.total > state.priceCap)
@@ -284,6 +304,11 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
   // Nor can a yes confirm a preview the browser says it never displayed.
   if (state.pending && opts.seenPreviewId !== undefined && state.pending.id !== opts.seenPreviewId) state.pending = undefined;
 
+  // An expired preview can't be ordered. Forgotten here, a fresh one is made in this turn and
+  // one more yes is enough; kept, it would be shown again and that yes refused as well.
+  const expires = Date.parse((state.pending?.preview as { expires_at?: string } | undefined)?.expires_at ?? "");
+  if (expires <= Date.now()) state.pending = undefined;
+
   const messages: Message[] = trimHistory([...session.messages, { role: "user", content: opts.text }]);
 
   // Is this message a yes to the preview that was the open question?
@@ -325,7 +350,8 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
       return { ...r, text, toolCalls: [], finishReason: "stop" };
     };
     const complete = async (msgs: Message[], mustCall?: string) => {
-      let r = await streamStep(msgs, tools, (delta) => emit({ type: "text", delta }), mustCall);
+      const onText = (delta: string) => emit({ type: "text", delta: withoutEmoji(delta) });
+      let r = await streamStep(msgs, tools, onText, mustCall);
       for (let attempt = 1; ; attempt++) {
         metrics.llmCalls++;
         metrics.inputTokens += r.usage.input;
@@ -335,7 +361,7 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
         if (r.toolCalls.length > 0 || (r.finishReason === "stop" && r.text.trim() !== "")) return r;
         if (attempt >= 3) return replaceReply(r, "Sorry, my reply didn't come through. Could you send that again?");
         emit({ type: "text_reset" });
-        r = await streamStep(msgs, tools, (delta) => emit({ type: "text", delta }), mustCall);
+        r = await streamStep(msgs, tools, onText, mustCall);
       }
     };
 
@@ -371,7 +397,7 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
           };
           result = await complete([system, ...messages, { role: "assistant", content: result.text }, note]);
           if (result.toolCalls.length === 0 && findUngroundedDishes(result.text, names.dishes, names.restaurants).length)
-            result = replaceReply(result, "I can only suggest dishes Twiggy actually sells. Tell me a cuisine or a dish you feel like, and I'll search the menus for you.");
+            result = replaceReply(result, await askForACuisine(db, user.city));
         }
       }
 
@@ -392,17 +418,21 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
       });
       if (result.toolCalls.length === 0) break;
 
+      let askAgain = false; // the reply to the preview was unclear or late: show the order and ask, below
       for (const call of result.toolCalls) {
         metrics.toolCalls++;
         let args: Record<string, unknown> = {};
         try {
-          args = call.arguments ? JSON.parse(call.arguments) : {};
+          const parsed: unknown = call.arguments ? JSON.parse(call.arguments) : {};
+          // Some models send null for "no arguments", or for each one they don't use.
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== null));
         } catch {
           args = {};
         }
         emit({ type: "tool_call", id: call.id, name: call.name, args });
 
         const refusal = call.name === "place_order" ? gatePlaceOrder(state, opts.text, args) : null;
+        if (refusal === UNCLEAR_YES || refusal === LATE_YES) askAgain = true;
         let ok: boolean;
         let text: string;
         let data: any;
@@ -429,7 +459,7 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
         // Keep the gate's view of the world in sync with what actually happened.
         // Only a preview the browser was still there to receive counts as shown.
         if (ok && call.name === "preview_order") {
-          if (!opts.signal?.aborted) state.pending = { id: data.confirmation_id, total: data.total, highValue: data.high_value, turn: state.turn };
+          if (!opts.signal?.aborted) state.pending = { id: data.confirmation_id, total: data.total, highValue: data.high_value, turn: state.turn, preview: data };
           // A preview within the limit, after a dearer one was held back: the open question
           // is now this preview. A yes must not also raise the limit to the dearer option.
           state.capOffer = undefined;
@@ -441,6 +471,9 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
 
         emit({ type: "tool_result", id: call.id, name: call.name, ok, summary: summarize(call.name, ok, text, data), data, ...(refusal ? { blockedBy: "order_gate" as const } : {}) });
         if (ok && (CART_TOOLS.has(call.name) || call.name === "view_cart")) emit({ type: "cart", cart: data });
+        // The cart panel goes with the preview, and with a refused order: the cart may have been
+        // changed from another tab, and the two must not show different totals.
+        if (!refusal && ((ok && call.name === "preview_order") || (!ok && call.name === "place_order"))) emit({ type: "cart", cart: await viewCart(db, user) });
         if (ok && call.name === "preview_order") emit({ type: "preview", preview: data });
         if (ok && ["place_order", "track_order", "cancel_order"].includes(call.name)) {
           emit({ type: "order", order: data });
@@ -448,6 +481,17 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
         }
 
         messages.push({ role: "tool", tool_call_id: call.id, content: text });
+      }
+
+      // One more yes, not two: the code shows the same preview and asks in plain words, and
+      // that is now the open question the next yes answers.
+      if (askAgain && state.pending?.preview) {
+        emit({ type: "text_reset" });
+        emit({ type: "preview", preview: state.pending.preview });
+        emit({ type: "text", delta: PLAIN_QUESTION });
+        messages.push({ role: "assistant", content: PLAIN_QUESTION });
+        if (!opts.signal?.aborted) state.pending.keptOpen = state.turn;
+        break;
       }
     }
     // Out of steps without a final answer: say so instead of ending in silence.

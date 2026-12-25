@@ -63,8 +63,27 @@ export function dietViolation(diet: Diet, dish: DishFacts): string | null {
   }
 }
 
+// Other foods, by the names Indian menus use for them ("Aloo Paratha" for someone allergic
+// to potato), and the dishes that are made of them by definition. Only what is certain
+// enough to refuse; for all of these the preview still says menus don't list them.
+const BRINJAL = /brinjal|baingan|eggplant|aubergine/i;
+const OTHER_FOOD_HINTS: Record<string, RegExp> = {
+  potato: /potato|\baloo\b|\balu\b|masala dosa|vada pav|pav bhaji|dabeli|pani puri/i,
+  chilli: /chill?[iy]|mirchi|schezwan|kung pao/i,
+  chickpea: /chickpea|chole|chana|besan|vada pav/i,
+  lentil: /lentil|\bda+l\b|sambar|\bidli|dosa|medu vada|khichdi/i,
+  kidney_bean: /kidney bean|rajma|dal makhani/i,
+  rice: /\brice\b|chawal|biryani|\bidli|dosa|khichdi|thali/i,
+  brinjal: BRINJAL, eggplant: BRINJAL, aubergine: BRINJAL,
+  onion: /onion|pyaz/i, garlic: /garlic|lehsun/i, coconut: /coconut|nariyal/i, corn: /\bcorn\b|maize|makka/i,
+  mutton: /mutton|rogan josh|\blamb\b/i, lamb: /mutton|rogan josh|\blamb\b/i, meat: /chicken|mutton|rogan josh|\blamb\b/i,
+  chocolate: /chocolate|cocoa|brownie/i, cumin: /cumin|jeera/i, citrus: /lemon|lime|orange/i,
+  ...Object.fromEntries(["banana", "apple", "mango", "grape", "pomegranate"].map((f) => [f, new RegExp(`${f}|fruit custard`, "i")])), tomato: /tomato|tamatar|butter chicken|butter masala|pav bhaji/i,
+};
+
 /** For an allergen we have no hint list for (e.g. "coconut"), match the word itself in the dish name. */
 function nameMentions(allergen: string, dishName: string): boolean {
+  if (Object.hasOwn(OTHER_FOOD_HINTS, allergen)) return OTHER_FOOD_HINTS[allergen]!.test(dishName);
   const word = allergen.replace(/_/g, " ").trim();
   if (word.length < 3) return false;
   const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

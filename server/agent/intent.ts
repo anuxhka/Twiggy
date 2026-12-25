@@ -8,17 +8,18 @@
 // list of bad words; every list missed something ("ok forget it", "ok is that right",
 // "ok नहीं चाहिए"). Here anything unknown, in any script, is simply not a yes.
 //
-// The bias is deliberate: a missed yes costs the user one more "yes"; a false yes places
-// an order they did not agree to.
+// The bias is deliberate: a false yes places an order they did not agree to, while a missed
+// yes costs one more "yes" (genie.ts shows the order again and asks plainly).
+import { MAX_QUANTITY_PER_ITEM } from "../domain/cart.js";
 
 /** Phrases that mean yes anywhere in the message. Longest match first. */
 const YES = `
 yes|y|yeah|yep|yup|ya|yea|sure|sure thing|ok|okay|k|alright|all right|fine|perfect|done|agreed|deal|affirmative
 confirm|confirmed|confirm it|confirm that|confirm this|confirm the order|confirm the total|confirm order|i confirm|i agree|yes it is
 go ahead|please go ahead|go for it|go on|continue|proceed|carry on|do it|just do it|please do|let's do it|let's go|let's go ahead|that will do|that'll do
-place it|place that|place this|place the order|place this order|place that order|place order|place my order|place it now|order it|order that|order this|order now|order it now|do it now
+place it|place that|place this|place it for me|place the order for me|order it for me|deliver it|go ahead then|place it then|do it then|order it then|place the order|place this order|place that order|place order|place my order|place it now|order it|order that|order this|order now|order it now|do it now
 book it|send it|buy it|get it|checkout|check out|submit|submit it|pay|finalize it|finalise it|finalize|finalise|lock it in|make the order|go ahead with it|go ahead with the order|go ahead with that
-sounds good|sounds great|sounds perfect|looks good|looks great|looks right|looks perfect|works for me|that works|that's fine|that is fine|it's fine|this is fine|all good|good to go|all set
+sounds good|sounds great|sounds perfect|looks good|looks great|looks right|looks perfect|looks fine|looks ok|looks okay|works for me|that works|that's fine|that is fine|it's fine|this is fine|all good|good to go|all set
 that's right|that is right|that's correct|that is correct|it's correct|it is correct|it's right|that's it|that's perfect
 i want it|i'll take it|i will take it|i'm sure|i am sure|no problem|why not|sure why not|absolutely|definitely|of course|ofc|certainly|obviously|indeed|exactly
 haan|han|ha|haa|haanji|hanji|ji|ji haan|haan ji|theek hai|thik hai|theek h|thik h|theek|thik|sahi hai|bilkul|zaroor|zarur|pakka|chalo|chalega|ho jaye|ho jaaye
@@ -118,6 +119,9 @@ const CHEAPEST_DISH = 92;
 // "delivered within 45", "get it here in under 30".
 const TIME_BEFORE = /\b(?:(?:deliver\w*|arriv\w*|reach\w*|here|ready|comes?)(?:\s+(?:to me|here|it))?(?:\s+in)?|in)\s*$/;
 
+/** What follows the number is a thing being counted, not the rest of a sentence about money. */
+const COUNTS = /^\s*(?!(?:please|pls|plz|for|from|in|at|to|on|near|with|per|total|only|each|max|and|or|but|if|so|is|delivered|today|tonight|now|ok|okay|ke|tak|se|mein|me|hai)\b)[a-z]/;
+
 function toAmount(n: string, suffix?: string) {
   const v = Number(n) * (suffix === "k" ? 1000 : suffix === "hundred" ? 100 : 1);
   return Number.isFinite(v) && v >= 10 && v <= 1_000_000 ? Math.round(v) : null;
@@ -133,8 +137,8 @@ function toAmount(n: string, suffix?: string) {
 export function parsePriceCap(text: string): number | null {
   const t = text.toLowerCase().replace(/(\d),(\d)/g, "$1$2");
   const candidates: { at: number; value: number }[] = [];
-  /** `kind`: "limit" is a keyword before the number, which can be a wait; "range" and "loose" need to look like money. */
-  const consider = (re: RegExp, numGroup: number, kind: "limit" | "range" | "loose" | "sure") => {
+  /** `kind`: "limit" is a keyword before the number, which can be a wait; "range", "loose" and "have" need to look like money. */
+  const consider = (re: RegExp, numGroup: number, kind: "limit" | "range" | "loose" | "have" | "sure") => {
     for (const m of t.matchAll(re)) {
       const after = t.slice(m.index! + m[0].length);
       if (NOT_MONEY_UNIT.test(after)) continue;
@@ -146,26 +150,36 @@ export function parsePriceCap(text: string): number | null {
         // and "within N" or a delivery word straight before it. Anything unclear stays a
         // price: a limit that is too low only costs a question.
         if (kind === "limit" && value < CHEAPEST_DISH && (/^within\b/.test(m[0]) || TIME_BEFORE.test(t.slice(0, m.index!)))) continue;
+        // "max 10 dosas": a number of one dish that can be ordered, straight before a word, counts
+        // things. Above that it stays a price ("a snack under 80 yaar"): too low only costs a question.
+        if (value <= MAX_QUANTITY_PER_ITEM && COUNTS.test(after)) continue;
+        // "i have 500 loyalty points", "i have 300 guests": not money. "i have 300 left" is.
+        if (kind === "have" && COUNTS.test(after) && !/^\s*(?:left|cash|remaining|between|altogether|this|today)\b/.test(after)) continue;
         // "10-12 of us", "between 19:00 and 20:00", "98765-43210": two numbers aren't a price range by themselves.
-        if ((kind === "range" || kind === "loose") && (value < CHEAPEST_DISH || value > 10_000)) continue;
+        if ((kind === "range" || kind === "loose" || kind === "have") && (value < CHEAPEST_DISH || value > 10_000)) continue;
       }
       candidates.push({ at: m.index!, value });
     }
   };
   // "between 100 and 200", "150-200": the upper end is the limit.
   consider(new RegExp(String.raw`(?:between\s*)?${CURRENCY}\s*\d+(?:\.\d+)?\s*(?:-|to|and)\s*${CURRENCY}\s*${NUM}(?!\s*(?:k\b|hundred))`, "g"), 1, "range");
-  // Keyword before the number: "under 300", "at most ₹300", "budget is around 300", "<300".
+  // Keyword before the number: "under 300", "at most ₹300", "budget is around 300", "limit is 300", "<300".
+  const AROUND = String.raw`(?:\s*(?:around|about|roughly|approx\.?|only|just))?`;
+  const BE = String.raw`(?:\s*(?:of|is|to|at|now|hai|[:=~-]))*`;
+  const before = (words: string, kind: "limit" | "have" = "limit") => consider(new RegExp(String.raw`(?<!\bno |\bnot |\bnothing )(?:${words})${AROUND}\s*${CURRENCY}\s*${NUM}`, "g"), 1, kind);
+  before(String.raw`\b(?:under|below|less th[ae]n|lesser than|cheaper than|within|at (?:the )?most|up ?to|upto|till|not more than|no more than|zyada se zyada|jyada se jyada)|<`);
+  before(String.raw`\bmax(?:imum)?\.?(?: (?:price|amount|spend|total|bill|cost))?${BE}|\b(?:budget|limit|cap)(?:'s)?(?: it| this| that)?(?: for [^.,;!?]{1,25}? (?:is|hai))?${BE}|\bkeep (?:it|this|that|the (?:total|bill|price|order))(?: to| at| around)`);
+  // "nothing over 300", "don't spend more than 300", "shouldn't cross 300": a negative, then going over.
   consider(
-    new RegExp(
-      String.raw`(?<!no |not |no\s)(?:under|below|less than|cheaper than|within|at most|max(?:imum)?\.?:?|up ?to|upto|not more than|no more than|not over|not above|<|zyada se zyada|jyada se jyada|budget(?:\s*(?:of|is|[:=~-]))?(?:\s*(?:around|about|roughly|approx\.?))?)\s*${CURRENCY}\s*${NUM}`,
-      "g",
-    ),
+    new RegExp(String.raw`\b(?:nothing|not|no|never|none|don'?t|do not|doesn'?t|shouldn'?t|can'?t|cannot|won'?t|without|avoid)\b(?!\s+(?:[a-z']+\s+){0,3}?(?:mind|matter|care|big deal|problem|issue|worry|worries|worried|fussed|bothered)\b)[^.,;!?\d]{0,30}\b(?:over|above|more than|beyond|past|exceed(?:s|ing)?|cross(?:es|ing)?|higher than|costlier than)\s*${CURRENCY}\s*${NUM}`, "g"),
     1,
     "limit",
   );
-  // Keyword after the number: "300 ke andar", "200 rupaye tak", "300 max", "300 budget".
+  // "I only have 300", "I can spend 300": what they have to spend.
+  before(String.raw`\b(?:i|we)(?:'ve| have)?(?: only)?(?: have| got)(?: only)?|\b(?:can|could|will|only|want to|happy to|i'll|we'll)(?: only)? (?:spend|pay)`, "have");
+  // Keyword after the number: "300 ke andar", "200 rupaye tak", "300 max please", "300 or less", "300 budget".
   consider(
-    new RegExp(String.raw`${CURRENCY}\s*${NUM}\s*${CURRENCY}\s*(?:ke andar|ke under|ke neeche|ke niche|se neeche|se niche|se (?:zyada|jyada|upar|jada) (?:nahi|nahin|mat|na)|tak|se kam|or less|max(?:imum)?(?![\s]*[a-z])|budget)`, "g"),
+    new RegExp(String.raw`${CURRENCY}\s*${NUM}\s*${CURRENCY}\s*(?:ke andar|ke under|ke neeche|ke niche|se neeche|se niche|se (?:zyada|jyada|upar|jada) (?:nahi|nahin|nhi|mat|na)|tak|se kam|(?:or|and) (?:less|under|below|lower|cheaper)(?!\s*(?:rs\.?|inr|₹)?\s*\d)|at (?:the )?most|tops|max(?:imum)?(?!\s+(?:spice|spicy|heat))|(?:ka |hai )?budget|limit)\b`, "g"),
     1,
     "sure",
   );

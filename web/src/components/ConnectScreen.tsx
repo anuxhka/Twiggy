@@ -54,7 +54,7 @@ export function ConnectScreen() {
         )}
         <Snippet title="Cursor: ~/.cursor/mcp.json" code={JSON.stringify({ mcpServers: { twiggy: { url: endpoint, headers: { Authorization: `Bearer ${t}` } } } }, null, 2)} />
         <Snippet title="Claude Desktop: claude_desktop_config.json (via mcp-remote)" code={JSON.stringify({
-          mcpServers: { twiggy: { command: "npx", args: ["-y", "mcp-remote", endpoint, "--header", `Authorization: Bearer ${t}`] } },
+          mcpServers: { twiggy: { command: "npx", args: ["-y", "mcp-remote", endpoint, "--header", "Authorization:${AUTH_HEADER}"], env: { AUTH_HEADER: `Bearer ${t}` } } },
         }, null, 2)} />
         <Snippet title="MCP Inspector" code={`npx @modelcontextprotocol/inspector\n# Transport: Streamable HTTP\n# URL: ${endpoint}\n# Authentication > Header: Authorization = Bearer ${t}`} />
       </div>

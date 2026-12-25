@@ -84,7 +84,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       "Search open restaurants in the user's city. Dish filters apply to each restaurant's menu, and dishes that break the user's diet or allergens are always excluded. " +
       "Returns restaurants with their best matching dishes and delivery ETA (prep + travel to the user's address).",
     inputSchema: {
-      query: z.string().max(100).optional().describe("Dish, cuisine or restaurant name, e.g. 'paneer biryani', 'Dosa House 41' or 'paneer from Dosa House 41'"),
+      query: z.string().max(100).optional().describe("Dish, cuisine or restaurant name, e.g. 'paneer biryani', 'Dosa House 41' or 'paneer from Dosa House 41'. For two dishes write 'butter chicken and jeera rice': restaurants selling both come first"),
       cuisine: z.string().max(40).optional().describe("The RESTAURANT's cuisine, e.g. South Indian, Chinese, Biryani, Desserts, Healthy, Seafood, Street Food, North Indian. Its menu can include other dishes, so check the dish itself"),
       veg_only: z.boolean().optional().describe("Only vegetarian dishes (no egg, no meat)"),
       max_price: z.number().int().positive().max(100000).optional().describe("Max price per dish in rupees"),
@@ -100,7 +100,7 @@ export function createMcpServer(db: Db, user: UserProfile): McpServer {
       city: z.string(),
       applied_profile: z.object({ diet: z.string(), allergens: z.array(z.string()), usual_budget: z.number() }),
       ignored_keywords: z.array(z.string()).optional().describe("Query words that match nothing on Twiggy and were ignored, and exclusions such as 'no egg' that search can't apply (check each dish's allergens yourself)"),
-      note: z.string().optional().describe("Present when the results are not matches for what was asked"),
+      note: z.string().optional().describe("Read this before using the results: how the query was understood, or that they are not matches"),
       total_restaurants: z.number(),
       results: z.array(z.object({
         restaurant, eta_minutes: z.number(), min_price: z.number(), matching_dish_count: z.number(),

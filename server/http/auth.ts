@@ -140,7 +140,7 @@ export function authRouter(db: Db): Router {
     res.status(201).json({ token: await issueToken(db, req.user!.id, "mcp") });
   });
 
-  r.post("/eval/token", rateLimit({ windowMs: 60_000, limit: 120 }), async (req, res) => {
+  r.post("/eval/token", rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: "draft-8", legacyHeaders: false, message: { error: "Too many tokens requested. Wait a minute and try again." } }), async (req, res) => {
     const profile = evalProfileSchema.parse(req.body ?? {});
     const email = `eval+${randomBytes(6).toString("hex")}@twiggy.test`;
     const user = await createUser(db, { ...profile, name: "Eval User", email, isEval: true });

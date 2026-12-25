@@ -159,13 +159,28 @@ export async function viewGroup(db: Queryable, viewer: UserProfile, groupId: str
     m.subtotal += i.d.price * i.quantity;
     members.set(i.user_id, m);
   }
-  const parts = byRestaurant(items, host);
-
   // Placed: one order per restaurant. Only the host can cancel (they're on the host's account).
   const orders = [];
   for (const id of await groupOrderIds(db, g.id)) {
     const o = await trackOrder(db, host, id);
     orders.push({ ...o, can_cancel: o.can_cancel && isHost });
+  }
+
+  // Once placed, the orders are the record of what was bought. A friend who deletes their
+  // account takes their rows in group_items with them, but the host still paid for those dishes.
+  const gone = orders.flatMap((o) => o.items.map((i) => {
+    const left = items.filter((x) => x.dish_id === i.dish_id).reduce((s, x) => s + x.quantity, 0);
+    return { dish_id: i.dish_id, name: i.name, restaurant: o.restaurant, unit_price: i.unit_price, quantity: i.quantity - left, line_total: i.unit_price * (i.quantity - left) };
+  })).filter((i) => i.quantity > 0);
+  if (gone.length) members.set("deleted", { user_id: "deleted", name: "Deleted account", items: gone, subtotal: gone.reduce((s, i) => s + i.line_total, 0) });
+  const parts = byRestaurant(items, host).map((p) => ({ id: p.r.id, name: p.r.name, cuisine: p.r.cuisine, is_open: p.r.is_open, subtotal: p.subtotal, eta_minutes: p.eta_minutes }));
+  for (const o of orders) {
+    const part = parts.find((p) => p.id === o.restaurant.id);
+    if (part) part.subtotal = o.total;
+    else {
+      const r = await getRestaurant(db, o.restaurant.id);
+      parts.push({ id: r.id, name: r.name, cuisine: r.cuisine, is_open: r.is_open, subtotal: o.total, eta_minutes: o.eta_minutes });
+    }
   }
 
   return {
@@ -176,8 +191,8 @@ export async function viewGroup(db: Queryable, viewer: UserProfile, groupId: str
     host: { name: host.name, deliver_to: host.address.line, city: host.city },
     start_restaurant_id: g.restaurant_id,
     members: [...members.values()],
-    restaurants: parts.map((p) => ({ id: p.r.id, name: p.r.name, cuisine: p.r.cuisine, is_open: p.r.is_open, subtotal: p.subtotal, eta_minutes: p.eta_minutes })),
-    total: itemsTotal(items),
+    restaurants: parts,
+    total: orders.length ? orders.reduce((s, o) => s + o.total, 0) : itemsTotal(items),
     // Everything arrives when the slowest kitchen's order does.
     eta_minutes: parts.length ? Math.max(...parts.map((p) => p.eta_minutes)) : null,
     orders,

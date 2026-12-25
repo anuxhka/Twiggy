@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { allergenConflicts, checkDish, dietViolation, type DishFacts } from "../server/domain/guardrails.js";
-import { normalizeAllergens, normalizeDiet } from "../server/domain/profile.js";
+import { normalizeAllergens, normalizeDiet, storedAllergens } from "../server/domain/profile.js";
 
 const dishes: DishFacts[] = JSON.parse(readFileSync(new URL("../data/dishes.json", import.meta.url), "utf8"));
 const byName = (name: string) => dishes.find((d) => d.name === name)!;
@@ -77,4 +77,10 @@ describe("profile normalisation", () => {
   it("treats 'nuts' as both peanut and tree nut", () => {
     expect(normalizeAllergens(["nuts"])).toEqual(["peanut", "tree_nut"]);
   });
+});
+
+it("allergies saved under older rules are read with today's, and nothing is dropped", () => {
+  expect(storedAllergens(["chili", "aloo", "peanut", "tree_nut", "kidney_bean", "zzgum"])).toEqual(["chilli", "potato", "peanut", "tree_nut", "kidney_bean", "zzgum"]);
+  const paneer = byName("Chilli Paneer");
+  expect(checkDish({ diet: "nonveg", allergens: storedAllergens(["chili"]) }, paneer).allowed).toBe(false);
 });

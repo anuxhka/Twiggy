@@ -78,6 +78,7 @@ Object.assign(globalThis as any, {
 const web = (p: string): Promise<any> => import(/* @vite-ignore */ new URL(`../web/src/${p}`, import.meta.url).href);
 const { streamSse, api, ApiError, UNAUTHORIZED_EVENT } = await web("api.ts");
 const { ChatScreen, knownAbout, weatherLine, previewAnswered, orderSource, MAX_MESSAGE_LENGTH } = await web("components/ChatScreen.tsx");
+const { CUT_OFF } = await web("chatStore.ts");
 const { ProfileFields } = await web("components/ProfileFields.tsx");
 const { CartPanel } = await web("components/CartPanel.tsx");
 
@@ -244,6 +245,13 @@ describe("ChatScreen preview Yes/No", () => {
     expect(previewAnswered([...base, { role: "assistant", text: "", tools: [tool("track_order")], order, orderFrom: "track_order", done: true }] as any, 0)).toBe(false);
     expect(previewAnswered([...base, { role: "assistant", text: "", tools: [tool("cancel_order")], order, orderFrom: "cancel_order", done: true }] as any, 0)).toBe(false);
     expect(previewAnswered([...base, { role: "assistant", text: "", tools: [tool("place_order")], order, orderFrom: "place_order", done: true }] as any, 0)).toBe(true);
+    // Release test (24 Dec): offline, it said "try again" but the Yes button was dead.
+    const yes = { role: "user", text: "yes" };
+    const failed = (error: string, more = {}) => [...base, yes, { role: "assistant", text: "", tools: [], done: true, error, ...more }] as any;
+    expect(previewAnswered(failed("Can't reach Twiggy. Check your connection and try again."), 0)).toBe(false);
+    expect(previewAnswered(failed(CUT_OFF), 0)).toBe(true); // may have ordered
+    expect(previewAnswered(failed("Genie hit a problem. Please try again.", { tools: [tool("place_order")] }), 0)).toBe(true);
+    expect(previewAnswered([...base, yes, { role: "assistant", text: "", tools: [], done: false }] as any, 0)).toBe(true); // still replying
   });
   it("orderSource names the order tool behind an `order` event", () => {
     expect(orderSource([tool("search_restaurants"), tool("track_order")] as any)).toBe("track_order");

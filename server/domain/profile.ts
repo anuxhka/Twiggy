@@ -71,13 +71,19 @@ cinnamon|turmeric|cumin|clove|cardamom|coriander|fenugreek|methi|asafoetida|hing
 pea|chickpea|chana|lentil|dal|rajma|bean|urad|besan|gram|seed|rice|oat|quinoa|millet|jaggery|sugar|honey|chocolate|cocoa|coffee|tea|caffeine|vinegar|yeast|msg|ajinomoto|preservative|sulphite|sulfite|gelatin|alcohol
 chicken|mutton|lamb|beef|pork|meat|duck
 `.split(/[|\n]/).map((f) => f.trim()).filter(Boolean).sort((a, b) => b.split(" ").length - a.split(" ").length);
-const FOOD_NAME: Record<string, string> = { nariyal: "coconut", kela: "banana", pyaz: "onion", lehsun: "garlic", aloo: "potato", tamatar: "tomato", baingan: "brinjal" };
+const FOOD_NAME: Record<string, string> = {
+  nariyal: "coconut", kela: "banana", pyaz: "onion", pyaaz: "onion", pyaj: "onion", lehsun: "garlic", lahsun: "garlic", adrak: "ginger", aloo: "potato", aaloo: "potato", aalu: "potato", alu: "potato", batata: "potato", tamatar: "tomato", baingan: "brinjal",
+  chili: "chilli", chilies: "chilli", chillies: "chilli", chilly: "chilli", chile: "chilli", mirchi: "chilli", mirch: "chilli", chana: "chickpea", chole: "chickpea", besan: "chickpea", gram: "chickpea",
+  dal: "lentil", daal: "lentil", dals: "lentil", urad: "lentil", moong: "lentil", mung: "lentil", masoor: "lentil", toor: "lentil", tur: "lentil", arhar: "lentil", rajma: "kidney bean", chawal: "rice", maize: "corn", makka: "corn", jeera: "cumin", cocoa: "chocolate", imli: "tamarind",
+};
 
 // The whole entry says there is nothing to block.
 const NOTHING = /^(n\s*[./]?\s*a\.?|n|none|nil|no|nope|nothing|-+|not applicable|not allergic( to anything)?|no (known )?(food )?allerg(y|ies|ens?))\.?$/;
 // Two-word names that hide another allergen's word: "peanut butter" is not dairy,
 // "chicken eggs" is not chicken, "butternut" is neither butter nor a nut.
 const COMPOUNDS: [RegExp, string][] = [
+  // Black, green, red and horse gram are lentils: urad, moong, toor, kulthi (plain gram is chickpea); shimla mirch is capsicum.
+  [/\b(?:black|green|red|horse) grams?\b/g, "lentil"], [/\bshimla mirch\b/g, "capsicum"],
   [/\bshell fish/g, "shellfish"], [/\bsea foods?\b/g, "seafood"], [/\bbutternut( squash)?\b/g, "squash"], [/\bdou?ghnuts?\b|\bdonuts?\b/g, "flour"],
   [/\bwater chestnuts?\b/g, "waterchestnut"], [/\bcorn ?(?:flour|starch)\b/g, "corn"], [/\begg plants?\b/g, "eggplant"],
   [/\b(peanut|groundnut|almond|cashew|soy|soya|coconut|sesame|oat|rice|nut|gram|chickpea|corn)\s+(butter|milk|cream|cheese|curd|flour|oil|paste|sauce)\b/g, "$1"],
@@ -143,6 +149,13 @@ export function normalizeAllergens(list: string[]): string[] {
   }
   return [...new Set(out)];
 }
+
+/**
+ * Allergens as stored, read with today's rules: an account saved as "chili" before that word
+ * was understood is still protected. An entry the rules can't read is kept as it is.
+ */
+export const storedAllergens = (list: string[]): string[] =>
+  [...new Set(list.flatMap((a) => { const now = normalizeAllergens([a]); return now.length ? now : [a]; }))];
 
 /** Shared validation for sign-up, profile edits and the eval token endpoint. */
 export const profileInputSchema = z.object({

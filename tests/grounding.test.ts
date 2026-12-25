@@ -95,12 +95,13 @@ describe("grounding check: what a denial covers", () => {
   it.each([
     "There's no better comfort food than Chicken Fried Rice.", "I have no doubt you'll love the Chicken Fried Rice.", "You can't get enough of the Cheesy Pizza.",
     "The Chicken Fried Rice has no peanuts and no dairy so it is safe for you.", "I found no allergens in the Chicken Fried Rice.", "Butter Naan is not available but Garlic Naan is a great pick.",
+    "Why not Chicken Fried Rice?", "Why not the Garlic Naan tonight?", "Instead of pizza, how about Chicken Fried Rice?",
     "If you don't see anything you like I can add a Butter Naan.", "There are no peanuts in the Chicken Lollipop.",
   ])("still flags: %s", (text) => {
     expect(full(text)).not.toEqual([]);
   });
   it.each([
-    "I'd suggest Chicken Biryani from Biryani Express.", "A veg biryani would suit you: Veg Dum Biryani at ₹220.", "We don't have pizza or garlic pasta.", "Sorry, Mango Lassi and Butter Naan are not available.",
+    "I'd suggest Chicken Biryani from Biryani Express.", "A veg biryani would suit you: Veg Dum Biryani at ₹220.", "Instead of pizza, how about a Masala Dosa?", "Rather than Chicken Fried Rice, try Jeera Rice.", "Not pizza, but Masala Dosa is close.", "Why not Masala Dosa?", "We don't have pizza or garlic pasta.", "Sorry, Mango Lassi and Butter Naan are not available.",
   ])("not flagged: %s", (text) => {
     expect(full(text)).toEqual([]);
   });

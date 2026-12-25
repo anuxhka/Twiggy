@@ -64,8 +64,8 @@ export async function currentWeather(lat: number, lng: number): Promise<Weather 
 
 /** A food angle for each kind of weather, used by Genie and the suggestion chips. */
 export const WEATHER_FOOD_HINT: Record<WeatherMood, string> = {
-  rainy: "it's raining, so hot street food like Pav Bhaji or Vada Pav, or a steaming biryani, suits the mood",
-  hot: "it's hot, so light food like a salad or Sprouts Chaat, or a cold dessert like Rasmalai, suits the mood",
-  cold: "it's cool out, so warm comforting food like Dal Makhani, Millet Khichdi or a hot curry suits the mood",
+  rainy: "it's raining, so something hot and steaming suits the mood",
+  hot: "it's hot, so something light or chilled suits the mood",
+  cold: "it's cool out, so something warm and comforting suits the mood",
   pleasant: "the weather is pleasant, so anything goes",
 };
