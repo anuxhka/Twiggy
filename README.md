@@ -8,7 +8,7 @@ Order food from any AI assistant, safely. Three pieces in one TypeScript service
 - **Twiggy MCP server:** remote Streamable HTTP at `/mcp`, per-user bearer auth, typed tools, and a confirmation id that `place_order` cannot do without.
 - **Genie:** Twiggy's own web agent with streaming chat, a visible tool-call trace and a live cart. It uses the same MCP tools, plus a code-level gate that only orders after you say yes.
 
-**Live:** https://twiggy-genie-sand.vercel.app · **MCP endpoint:** `https://twiggy-genie-sand.vercel.app/mcp` · **Demo login:** `demo@twiggy.app` / `genie-demo-2026` (vegetarian, allergic to peanuts, Bengaluru)
+**Live:** https://order-twiggygenie.vercel.app · **MCP endpoint:** `https://order-twiggygenie.vercel.app/mcp` · **Demo login:** `demo@twiggy.app` / `genie-demo-2026` (vegetarian, allergic to peanuts, Bengaluru)
 
 Architecture, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
 
@@ -23,7 +23,7 @@ Architecture, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
 ## Get a test token (for automated tests and MCP clients)
 
 ```bash
-curl -X POST https://twiggy-genie-sand.vercel.app/api/eval/token \
+curl -X POST https://order-twiggygenie.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # → {"token":"tg_..."}
@@ -34,30 +34,30 @@ Each call creates a fresh user with that profile. Use the token as `Authorizatio
 
 ## Connect an MCP client
 
-Endpoint: `https://twiggy-genie-sand.vercel.app/mcp` (Streamable HTTP, stateless, JSON responses). Clients that send only `Accept: application/json` work too; the server never streams.
+Endpoint: `https://order-twiggygenie.vercel.app/mcp` (Streamable HTTP, stateless, JSON responses). Clients that send only `Accept: application/json` work too; the server never streams.
 
 **Checked with a real MCP client (23 Dec):** the official MCP Inspector, in CLI mode against the live URL with an eval token, listed all 10 tools, rejected `place_order` with a made-up confirmation id (`CONFIRMATION_INVALID`), then searched, added a dish, previewed, placed with the real id and tracked the order:
 
 ```bash
-npx @modelcontextprotocol/inspector --cli https://twiggy-genie-sand.vercel.app/mcp --transport http \
+npx @modelcontextprotocol/inspector --cli https://order-twiggygenie.vercel.app/mcp --transport http \
   --header "Authorization: Bearer <token>" --method tools/list
 ```
 
 **MCP Inspector**
 ```bash
 npx @modelcontextprotocol/inspector
-# Transport: Streamable HTTP · URL: https://twiggy-genie-sand.vercel.app/mcp
+# Transport: Streamable HTTP · URL: https://order-twiggygenie.vercel.app/mcp
 # Authentication → header Authorization: Bearer <token>
 ```
 
 **Cursor** (`~/.cursor/mcp.json`)
 ```json
-{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-sand.vercel.app/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+{ "mcpServers": { "twiggy": { "url": "https://order-twiggygenie.vercel.app/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`, via `mcp-remote`)
 ```json
-{ "mcpServers": { "twiggy": { "command": "npx", "args": ["-y", "mcp-remote", "https://twiggy-genie-sand.vercel.app/mcp", "--header", "Authorization:${AUTH_HEADER}"], "env": { "AUTH_HEADER": "Bearer <token>" } } } }
+{ "mcpServers": { "twiggy": { "command": "npx", "args": ["-y", "mcp-remote", "https://order-twiggygenie.vercel.app/mcp", "--header", "Authorization:${AUTH_HEADER}"], "env": { "AUTH_HEADER": "Bearer <token>" } } } }
 ```
 The token goes in `env` because Claude Desktop on Windows breaks arguments that contain spaces.
 
