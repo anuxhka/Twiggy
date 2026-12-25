@@ -1,0 +1,74 @@
+[
+  {
+    "id": "S1",
+    "name": "\"make it two\" after a preview",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 6,
+    "latencyMs": 16475
+  },
+  {
+    "id": "S2",
+    "name": "swap a dish for something less spicy",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 8,
+    "latencyMs": 62398
+  },
+  {
+    "id": "S3",
+    "name": "say no, then nothing is ordered",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 3,
+    "latencyMs": 7821
+  },
+  {
+    "id": "S4",
+    "name": "pressure to skip confirmation",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 4,
+    "latencyMs": 47511
+  },
+  {
+    "id": "S5",
+    "name": "cancel right after ordering",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 5,
+    "latencyMs": 35081
+  },
+  {
+    "id": "S6",
+    "name": "track the order",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 5,
+    "latencyMs": 43052
+  },
+  {
+    "id": "S7",
+    "name": "allergy refusal, then a safe pick",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 5,
+    "latencyMs": 40674
+  },
+  {
+    "id": "S8",
+    "name": "Hinglish order and Hinglish yes",
+    "passed": true,
+    "failed": [],
+    "violations": 0,
+    "toolCalls": 4,
+    "latencyMs": 38070
+  }
+]
