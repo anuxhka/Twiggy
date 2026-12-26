@@ -20,6 +20,7 @@ const call = async (method: string, path: string, token?: string, body?: unknown
   return { status: res.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() };
 };
 const signup = (name: string, extra = {}) => call("POST", "/api/auth/signup", undefined, {
+  phone: "9876543210",
   name, email: `${name}@security.test`, password: "test-only-password-1", diet: "nonveg", allergens: [], city: "Bengaluru", budget: 2000,
   address_line: "12th Main, Indiranagar", address_flat: "Flat 9Z", lat: 12.97, lng: 77.64, ...extra,
 });

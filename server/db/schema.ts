@@ -153,7 +153,7 @@ CREATE INDEX IF NOT EXISTS orders_group_idx ON orders (group_id) WHERE group_id 
 
 -- The flat/house part of the address, editable separately from the street the map pin gives.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS address_flat TEXT NOT NULL DEFAULT '';
--- Optional mobile number, '' if not given.
+-- Mobile number. '' for accounts made without one (older ones, the demo, eval tokens).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
 
 -- Genie conversations live on the server so the confirmation gate can check

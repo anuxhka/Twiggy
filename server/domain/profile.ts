@@ -14,7 +14,7 @@ export interface UserProfile {
   id: string;
   email: string;
   name: string;
-  /** "+919876543210", or "" if not given. Only its owner sees it: never the model, MCP clients or group members. */
+  /** "+919876543210", or "" for accounts made without one (older ones, the demo, test tokens). Only its owner sees it: never the model, MCP clients or group members. */
   phone: string;
   diet: Diet;
   allergens: string[];
@@ -168,7 +168,7 @@ export function normalizePhone(input: string): string | null {
 
 export const profileInputSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
-  // Left out: unchanged. Empty: removed.
+  // Optional only for the eval endpoint; people must give one (see phoneNeeded).
   phone: z.string().trim().max(30).transform((v, ctx) => {
     const p = v && normalizePhone(v);
     if (p === null) ctx.addIssue({ code: "custom", message: "Enter a 10-digit Indian mobile number, like 98765 43210" });
@@ -208,6 +208,10 @@ export const requireAddress = (input: ProfileInput, ctx: z.RefinementCtx) => {
   else if (input.lat != null && input.city && nearestCity({ lat: input.lat, lng: input.lng! }) !== input.city)
     ctx.addIssue({ code: "custom", path: ["lat"], message: `That pin is outside the area Twiggy delivers to in ${input.city}` });
 };
+
+/** Said to someone who signs up or saves a profile without a phone number. */
+export const phoneNeeded = (): z.ZodError =>
+  new z.ZodError([{ code: "custom", path: ["phone"], message: "Add your phone number: a 10-digit Indian mobile number, like 98765 43210", input: undefined }]);
 
 /** Turns validated input into the columns we store. */
 export function resolveAddress(input: ProfileInput) {

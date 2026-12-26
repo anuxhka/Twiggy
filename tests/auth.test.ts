@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../server/app.js";
+import { normalizePhone } from "../server/domain/profile.js";
 import type { Db } from "../server/db/client.js";
 import { testDb } from "./helpers.js";
 
@@ -41,6 +42,7 @@ const signup = (overrides: object = {}) =>
     locality: "Bandra West",
     address_line: "12 Test Lane",
     budget: 400,
+    phone: "98765 43210",
     ...overrides,
   });
 
@@ -93,21 +95,23 @@ describe("sign-up", () => {
 });
 
 describe("phone number", () => {
-  it("is optional, and is stored one way however it is typed", async () => {
-    expect((await signup({ email: "nophone@twiggy.test" })).body.user.phone).toBe("");
-    for (const [i, phone] of ["98765 43210", "+91-98765-43210", "098765 43210", "919876543210"].entries()) {
-      const res = await signup({ email: `phone${i}@twiggy.test`, phone });
-      expect(res.body.user.phone, phone).toBe("+919876543210");
+  it("is needed to sign up, and is stored one way however it is typed", async () => {
+    for (const phone of [undefined, "  "]) {
+      const res = await signup({ email: "nophone@twiggy.test", phone });
+      expect(res.status).toBe(400);
+      expect(res.body.issues[0]).toMatchObject({ path: "phone", message: expect.stringContaining("Add your phone number") });
     }
+    expect((await signup({ email: "phone@twiggy.test", phone: "+91-98765-43210" })).body.user.phone).toBe("+919876543210");
+    // Checked without signing up each time: sign-ups are limited to 30 a minute.
+    for (const phone of ["98765 43210", "098765 43210", "919876543210", "(98765) 43210"]) expect(normalizePhone(phone), phone).toBe("+919876543210");
   });
   it("refuses what isn't an Indian mobile number, and says so", async () => {
-    for (const phone of ["12345", "1234567890", "+1 415 555 2671", "98765432101", "phone"]) {
-      const res = await signup({ email: "badphone@twiggy.test", phone });
-      expect(res.status, phone).toBe(400);
-      expect(res.body.issues[0]).toMatchObject({ path: "phone", message: expect.stringContaining("10-digit") });
-    }
+    const res = await signup({ email: "badphone@twiggy.test", phone: "12345" });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toMatchObject({ path: "phone", message: expect.stringContaining("10-digit") });
+    for (const phone of ["1234567890", "+1 415 555 2671", "98765432101", "phone"]) expect(normalizePhone(phone), phone).toBeNull();
   });
-  it("can be changed and removed, stays when a client leaves it out, and only its owner sees it", async () => {
+  it("can be changed but not removed, stays when a client leaves it out, and only its owner sees it", async () => {
     const { body } = await signup({ email: "phoneowner@twiggy.test", phone: "9876543210" });
     const profile = { name: "Asha", diet: "jain", allergens: [], city: "Mumbai", address_line: "12 Test Lane", budget: 400 };
     const put = async (extra: object) => (await call("PUT", "/api/me", { ...profile, ...extra }, body.token)).body.user.phone;
@@ -118,7 +122,17 @@ describe("phone number", () => {
     const seen = await call("GET", `/api/groups/${group.body.group_id}`, undefined, friend.body.token);
     expect(seen.status).toBe(200);
     expect(JSON.stringify(seen.body)).not.toContain("6000000001");
-    expect(await put({ phone: "" })).toBe("");
+    expect((await call("PUT", "/api/me", { ...profile, phone: "" }, body.token)).status).toBe(400);
+    expect((await call("GET", "/api/me", undefined, body.token)).body.user.phone).toBe("+916000000001");
+  });
+  it("older accounts log in as before and add one when they save; the shared demo and test tokens need none", async () => {
+    const { body } = await signup({ email: "older@twiggy.test" });
+    await db.query("UPDATE users SET phone = '' WHERE email = 'older@twiggy.test'");
+    expect((await call("POST", "/api/auth/login", { email: "older@twiggy.test", password: PASSWORD })).status).toBe(200);
+    const profile = { name: "Asha", diet: "jain", allergens: [], city: "Mumbai", address_line: "12 Test Lane", budget: 400 };
+    expect((await call("PUT", "/api/me", profile, body.token)).status).toBe(400);
+    expect((await call("PUT", "/api/me", { ...profile, phone: "9876543210" }, body.token)).status).toBe(200);
+    expect((await call("POST", "/api/eval/token", { diet: "veg", allergens: [], city: "Pune", budget: 500 })).status).toBe(201);
   });
 });
 

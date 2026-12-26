@@ -18,6 +18,7 @@ const call = async (method: string, path: string, token?: string, body?: unknown
 };
 const signup = async (name: string) => {
   const { body } = await call("POST", "/auth/signup", undefined, {
+    phone: "9876543210",
     name, email: `${name}@delete.test`, password: PASSWORD, diet: "nonveg", allergens: [], city: "Bengaluru", budget: 2000,
     address_line: "12th Main, Indiranagar", lat: 12.97, lng: 77.64,
   });

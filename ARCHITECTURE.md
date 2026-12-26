@@ -80,7 +80,7 @@ erDiagram
 | Table | Key points |
 |---|---|
 | `restaurants`, `dishes` | Seeded from the dataset with original ids (`R001`, `D0001`). `allergens` is `TEXT[]`; `veg_type` has a CHECK constraint. |
-| `users` | `diet` CHECK (`veg`, `jain`, `eggetarian`, `nonveg`), normalised `allergens[]`, `budget`, `city`, `locality` + coordinates, optional `phone` (shown only to its owner, never to the model or MCP clients). `is_eval` marks users from `/api/eval/token`. |
+| `users` | `diet` CHECK (`veg`, `jain`, `eggetarian`, `nonveg`), normalised `allergens[]`, `budget`, `city`, `locality` + coordinates, `phone` (required for people, absent for the demo account and eval tokens; shown only to its owner, never to the model or MCP clients). `is_eval` marks users from `/api/eval/token`. |
 | `auth_tokens` | **SHA-256 of** opaque tokens (`tg_…`), with expiry (`TOKEN_TTL_DAYS`, default 30) and revocation. Every token works on `/api/*` and `/mcp`; its `label` says where it came from: `web` (sign-up/login), `mcp` ("Connect via MCP" in the app), `eval` (`/api/eval/token`). An `mcp` token can order but can't edit the profile (`PUT /api/me`) or mint more tokens (`webOnly` in `server/http/auth.ts`), so a token pasted into an AI client can't rewrite the user's allergies. `DELETE /api/me` (web login plus password) removes the user and every row that belongs to them in one transaction (`server/domain/account.ts`); it waits while an order is on its way, and refuses the shared demo account. |
 | `carts`, `cart_items` | One cart per user (PK = `user_id`), one restaurant per cart, quantity CHECK 1–50. |
 | `order_confirmations` | `id`, `user_id`, `cart_fingerprint`, `total`, `high_value`, `expires_at`, `used_at`. |

@@ -4,7 +4,7 @@ import { rateLimit } from "express-rate-limit";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { DIETS, KNOWN_ALLERGENS, profileInputSchema, requireAddress, type UserProfile } from "../domain/profile.js";
+import { phoneNeeded, DIETS, KNOWN_ALLERGENS, profileInputSchema, requireAddress, type UserProfile } from "../domain/profile.js"; import { DEMO_LOGIN } from "../db/seed.js";
 import { deleteAccount } from "../domain/account.js";
 import { CITIES } from "../domain/cities.js";
 import { placeAt, searchPlaces } from "../domain/geo.js";
@@ -98,6 +98,7 @@ export function authRouter(db: Db): Router {
 
   r.post("/auth/signup", authLimiter, async (req, res) => {
     const input = signupSchema.parse(req.body);
+    if (!input.phone) throw phoneNeeded();
     const user = await createUser(db, input);
     const token = await issueToken(db, user.id, "web");
     res.status(201).json({ token, user });
@@ -125,6 +126,8 @@ export function authRouter(db: Db): Router {
     if (req.body && typeof req.body === "object" && !("allergens" in req.body))
       throw new z.ZodError([{ code: "custom", path: ["allergens"], message: "Required: send the full profile, including allergens ([] for none)", input: undefined }]);
     const input = profileUpdateSchema.parse(req.body);
+    // Everyone shares the demo account, so it has no phone number. Anyone else keeps theirs or adds one.
+    if (!(input.phone ?? req.user!.phone) && req.user!.email !== DEMO_LOGIN.email) throw phoneNeeded();
     res.json({ user: await updateProfile(db, req.user!.id, input) });
   });
 

@@ -36,10 +36,10 @@ export const localPhone = (p: string) => p.replace(/^\+91(\d{5})(\d{5})$/, "$1 $
 
 export function PhoneField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <label className={label}>Phone number<span className="ml-2 font-normal text-stone-500">Optional</span>
+    <label className={label}>Phone number
       <span className="relative block sm:max-w-80">
         <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[15px] font-normal text-stone-500">+91</span>
-        <input className={`${input} pl-12 tabular-nums`} type="tel" inputMode="tel" autoComplete="tel-national" maxLength={20} value={value} onChange={(e) => onChange(e.target.value)} />
+        <input className={`${input} pl-12 tabular-nums`} type="tel" required inputMode="tel" autoComplete="tel-national" maxLength={20} value={value} onChange={(e) => onChange(e.target.value)} />
       </span>
     </label>
   );

@@ -118,7 +118,7 @@ Environment variables are documented in [.env.example](.env.example).
 
 | | Requirement | Status |
 |---|---|---|
-| M1 | Sign up/log in; profile with address, diet (veg/Jain/eggetarian/non-veg), allergens, budget and an optional phone number; per-user carts and orders; delete your account and all its data (Profile, asks for the password) | ✅ |
+| M1 | Sign up/log in; profile with address, diet (veg/Jain/eggetarian/non-veg), allergens, budget and phone number; per-user carts and orders; delete your account and all its data (Profile, asks for the password) | ✅ |
 | M2 | Search filters (cuisine, veg, price, rating, spice, ETA = prep + distance travel), menus, carts, lifecycle via simulator, closed restaurants can't take orders | ✅ |
 | M3 | MCP tools with typed input/output schemas, per-user auth, confirmation id enforced in code | ✅ |
 | M4 | Genie: multi-turn edits, one clarifying question when ambiguous, cart preview, waits for yes | ✅ |

@@ -33,7 +33,7 @@ const call = async (method: string, path: string, body?: unknown, token?: string
 let n = 0;
 const PIN = { lat: 12.9719, lng: 77.6412 }; // 100 Feet Road, Indiranagar
 const signup = (extra: object) =>
-  call("POST", "/auth/signup", { name: "Ravi", email: `addr${n++}@twiggy.test`, password: "test-only-password-1", diet: "veg", allergens: [], city: "Bengaluru", ...extra });
+  call("POST", "/auth/signup", { name: "Ravi", phone: "9876543210", email: `addr${n++}@twiggy.test`, password: "test-only-password-1", diet: "veg", allergens: [], city: "Bengaluru", ...extra });
 
 const feature = (lat: number, lng: number, properties: object) => ({ properties, geometry: { coordinates: [lng, lat] } });
 const geocoder = (features: unknown[], ok = true) => {
