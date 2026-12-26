@@ -472,6 +472,13 @@ describe("speaking an order", () => {
     expect(sent).toEqual(["masala dosa"]);
     expect(hook()).toMatchObject({ listening: false, hearing: "", problem: "" });
   });
+  it("turns misheard Hinglish back into what was said, and leaves egg dishes alone", async () => {
+    const { correctHeard } = await import("../web/src/voice.js");
+    for (const [heard, said] of [
+      ["Egg regular power bhaji", "ek regular pav bhaji"], ["egg masala dose", "ek masala dosa"], ["egg jeera rice", "ek jeera rice"], ["two water pow please", "two vada pav please"],
+      ["egg fried rice", "egg fried rice"], ["Egg biryani", "Egg biryani"], ["egg", "egg"], ["no egg please", "no egg please"], ["yes please", "yes please"], ["a glass of water", "a glass of water"],
+    ]) expect(correctHeard(heard!), heard).toBe(said);
+  });
   it("says so when it heard a voice but no words: browsers call that a normal end", async () => {
     const { sent, hook } = await listen();
     Mic.last.say("", true);

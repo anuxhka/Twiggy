@@ -16,6 +16,22 @@ function createRecognition(): Recognition | null {
   return Ctor ? new Ctor() : null;
 }
 
+// Chrome listens for English, so Hinglish comes back as the nearest English words:
+// "ek regular pav bhaji" was heard as "Egg regular power bhaji".
+const MISHEARD: [RegExp, string][] = [
+  [/\b(?:power|pau|pao|paav|bhaav|pow|paw|pub) (?:bhaji|bhajji|baji|bhaaji|budgie|bargy)\b/gi, "pav bhaji"],
+  [/\b(?:vada|wada|bada|water|vara) (?:power|pau|pao|paav|pow|paw|pub)\b/gi, "vada pav"],
+  [/\b(?:medu|made you|mehndi|meadow|maidu) (?:vada|wada|water|bada|vara)\b/gi, "medu vada"],
+  [/\b(?:bell|bail|bhail|belle|bill) (?:puri|poori|pury|purry)\b/gi, "bhel puri"], [/\b(?:funny|honey|penny|paani|pony) (?:puri|poori|pury|purry)\b/gi, "pani puri"],
+  [/\b(?:masala|mysore masala) (?:dose|doza|those are|dosage|does a)\b/gi, "masala dosa"], [/\b(?:italy|idly|ideally) (?:sambar|sambhar|samba|somber)\b/gi, "idli sambar"],
+  [/\b(?:zeera|gira|zira|jira|jeera) (?:rice|price)\b/gi, "jeera rice"], [/\b(?:doll|dull|dal|daal) (?:makhani|makhni|mccartney|macaroni)\b/gi, "dal makhani"],
+  [/\b(?:gulab|gulaab|glob) (?:jamun|jaman|jamoon|german)\b/gi, "gulab jamun"], [/\b(?:rogan|rogen|rohan|logan) (?:josh|joe'?s)\b/gi, "rogan josh"],
+  [/\b(?:cholay|chole|choli|chola|surely) (?:bhature|bhatura|batura|bature)\b/gi, "chole bhature"], [/\b(?:pioneer|panner|paner) (?=biryani|butter|tikka|rice)/gi, "paneer "],
+  // "ek" (one) is heard as "egg". Before a dish that has no egg version it can only be "ek".
+  [/\begg (?=(?:(?:regular|large|special|combo|plate|full|half) )?(?:pav bhaji|vada pav|medu vada|bhel puri|pani puri|masala dosa|mysore|dosa|idli|jeera|dal|paneer|chilli|aloo|gulab|rasmalai|rogan|chole|butter|kadai|veg|chicken|mutton|prawn|fish|lemon|dabeli)\b)/gi, "ek "],
+];
+export const correctHeard = (text: string) => MISHEARD.reduce((t, [from, to]) => t.replace(from, to), text);
+
 /** What to tell the user when listening fails. It used to stop without a word, which looked broken. */
 export function voiceProblem(error: string | undefined, brave: boolean): string {
   switch (error) {
@@ -63,6 +79,7 @@ export function useSpeechInput(onFinal: (text: string) => void) {
     r.continuous = false;
     r.onresult = (e) => {
       heard = Array.from(e.results).map((res) => res[0]?.transcript ?? "").join(" ").replace(/\s+/g, " ").trim();
+      heard = correctHeard(heard);
       if (rec.current === r) setHearing(heard);
     };
     r.onerror = (e) => {
