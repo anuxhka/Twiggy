@@ -2,10 +2,11 @@
 // speech out via speechSynthesis. No server or API key involved.
 import { useCallback, useEffect, useRef, useState } from "react";
 
+type Heard = ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>;
 type Recognition = {
   lang: string; interimResults: boolean; continuous: boolean;
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onend: (() => void) | null; onerror: (() => void) | null;
+  onresult: ((e: { results: Heard }) => void) | null;
+  onend: (() => void) | null; onerror: ((e: { error?: string }) => void) | null;
   start(): void; stop(): void; abort(): void;
 };
 
@@ -15,40 +16,86 @@ function createRecognition(): Recognition | null {
   return Ctor ? new Ctor() : null;
 }
 
+/** What to tell the user when listening fails. It used to stop without a word, which looked broken. */
+export function voiceProblem(error: string | undefined, brave: boolean): string {
+  switch (error) {
+    case "aborted": return ""; // stopped on purpose
+    case "no-speech": return "I didn't hear anything. Tap the microphone and try again.";
+    case "no-words": return "I didn't catch that. Tap the microphone and say it again, or type here."; // heard a voice, understood nothing
+    case "audio-capture": return "No microphone found. Connect one, or type your order.";
+    case "not-allowed": return "The microphone is blocked. Allow it for this site next to the address bar, then try again.";
+    default: // "network", "service-not-allowed": Brave has the button but not the speech service behind it
+      return brave
+        ? "Brave doesn't support voice recognition. Open Twiggy in Chrome to order by voice, or type here."
+        : "Voice recognition couldn't connect. Check your internet, try Chrome, or type here.";
+  }
+}
+
 export function useSpeechInput(onFinal: (text: string) => void) {
   const [listening, setListening] = useState(false);
+  const [hearing, setHearing] = useState(""); // the words so far, shown while speaking
+  const [problem, setProblem] = useState("");
   const rec = useRef<Recognition | null>(null);
+  const stopped = useRef(false); // by the user, with the button
   const callback = useRef(onFinal);
   callback.current = onFinal;
   // Checked once, not on every render (constructing a recogniser is not free).
   const [supported] = useState(() => typeof window !== "undefined" && createRecognition() !== null);
 
-  // abort(), not stop(): stop() can still deliver a final result after the chat is gone.
-  useEffect(() => () => rec.current?.abort(), []);
+  // Gone from the screen: let go of it first, so a last result can't be sent from a chat that is gone.
+  useEffect(() => () => {
+    const r = rec.current;
+    rec.current = null;
+    r?.abort();
+  }, []);
 
   const start = useCallback(() => {
     const r = createRecognition();
     if (!r) return;
+    if ("speechSynthesis" in window) speechSynthesis.cancel(); // or it would hear Genie reading aloud
+    let heard = "";
+    let failed = false;
+    stopped.current = false;
+    setProblem("");
+    setHearing("");
     r.lang = "en-IN"; // Indian English handles Hinglish food names well
-    r.interimResults = false;
+    r.interimResults = true;
     r.continuous = false;
     r.onresult = (e) => {
-      const transcript = Array.from(e.results).map((res) => res[0]?.transcript ?? "").join(" ").trim();
-      if (transcript) callback.current(transcript);
+      heard = Array.from(e.results).map((res) => res[0]?.transcript ?? "").join(" ").replace(/\s+/g, " ").trim();
+      if (rec.current === r) setHearing(heard);
     };
-    r.onend = () => setListening(false);
-    r.onerror = () => setListening(false);
+    r.onerror = (e) => {
+      if (rec.current === r) setProblem(voiceProblem(e.error, "brave" in navigator));
+      heard = "";
+      failed = true;
+    };
+    // Sent once, at the end: some phones report the final words more than once.
+    r.onend = () => {
+      if (rec.current !== r) return;
+      rec.current = null;
+      setListening(false);
+      setHearing("");
+      if (heard) callback.current(heard);
+      else if (!failed && !stopped.current) setProblem(voiceProblem("no-words", false)); // browsers report no error for this
+    };
     rec.current = r;
-    r.start();
-    setListening(true);
+    try {
+      r.start();
+      setListening(true);
+    } catch {
+      rec.current = null;
+      setProblem(voiceProblem(undefined, false));
+    }
   }, []);
 
   const stop = useCallback(() => {
+    stopped.current = true;
     rec.current?.stop();
-    setListening(false);
   }, []);
+  const clearProblem = useCallback(() => setProblem(""), []);
 
-  return { supported, listening, start, stop };
+  return { supported, listening, hearing, problem, clearProblem, start, stop };
 }
 
 type Voice = Pick<SpeechSynthesisVoice, "name" | "lang">;

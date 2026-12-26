@@ -437,3 +437,58 @@ describe("reading replies aloud", () => {
     expect(spokenText("It reaches you at 12th Main, Indiranagar in 31 minutes. Delivery ETA: 31 minutes", "12th Main, Indiranagar")).toBe("It reaches you in 31 minutes. Arriving in 31 minutes");
   });
 });
+
+describe("speaking an order", () => {
+  /** Stands in for the browser's recogniser, so a test can say words into it or make it fail. */
+  class Mic {
+    static last: Mic;
+    onresult: any; onend: any; onerror: any;
+    constructor() { Mic.last = this; }
+    start() {} stop() { this.onend(); } abort() { this.onend(); }
+    say(text: string, isFinal: boolean) { this.onresult({ results: [Object.assign([{ transcript: text }], { isFinal })] }); }
+    fail(error: string) { this.onerror({ error }); this.onend(); }
+  }
+  const listen = async (browser: object = {}) => {
+    vi.stubGlobal("window", { SpeechRecognition: Mic });
+    vi.stubGlobal("navigator", browser);
+    H.reset();
+    const { useSpeechInput } = await import("../web/src/voice.js");
+    const sent: string[] = [];
+    const hook = () => H.render(() => useSpeechInput((t) => sent.push(t)), {});
+    hook().start();
+    return { sent, hook };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the words while listening and sends them once at the end", async () => {
+    const { sent, hook } = await listen();
+    expect(hook().listening).toBe(true);
+    Mic.last.say("masala", false);
+    expect(hook().hearing).toBe("masala");
+    Mic.last.say("masala dosa", true);
+    Mic.last.say("masala dosa", true); // some phones repeat the final result
+    expect(sent).toEqual([]);
+    Mic.last.stop();
+    expect(sent).toEqual(["masala dosa"]);
+    expect(hook()).toMatchObject({ listening: false, hearing: "", problem: "" });
+  });
+  it("says so when it heard a voice but no words: browsers call that a normal end", async () => {
+    const { sent, hook } = await listen();
+    Mic.last.say("", true);
+    Mic.last.onend();
+    expect(hook().problem).toMatch(/didn't catch that/);
+    expect(sent).toEqual([]);
+    const second = await listen();
+    second.hook().stop(); // stopped by the user before saying anything: nothing to explain
+    expect(second.hook().problem).toBe("");
+  });
+  it("says why when it can't listen, and sends nothing", async () => {
+    for (const [error, browser, text] of [["network", { brave: {} }, /Brave doesn't support/], ["network", {}, /couldn't connect/], ["not-allowed", {}, /microphone is blocked/], ["no-speech", {}, /didn't hear anything/], ["audio-capture", {}, /No microphone/]] as const) {
+      const { sent, hook } = await listen(browser);
+      Mic.last.fail(error);
+      expect(hook().problem, error).toMatch(text);
+      expect(hook().listening).toBe(false);
+      expect(sent).toEqual([]);
+    }
+  });
+});

@@ -149,7 +149,8 @@ export function ChatScreen({ user, active = true }: { user: User; active?: boole
   const inflight = useRef<AbortController | null>(null);
   const [cartError, setCartError] = useState("");
   const cartEdit = useCartEditor(setCart);
-  const speech = useSpeechInput((heard) => send(heard));
+  // Said while Genie was still answering: keep it in the box instead of losing it.
+  const speech = useSpeechInput((heard) => (busy || inflight.current ? setText(heard) : void send(heard)));
 
   useEffect(() => {
     if (!active) return; // on coming back, the cart, address or weather may have changed
@@ -331,10 +332,11 @@ export function ChatScreen({ user, active = true }: { user: User; active?: boole
         </div>
         <CartBar cart={cart} edit={cartEdit} locked={busy} />
         <form onSubmit={submit} className="px-4 pb-4 pt-2">
+          {speech.problem && <p role="alert" className="mx-auto mb-2 max-w-2xl px-3 text-sm text-red-700">{speech.problem}</p>}
           {/* One field holds everything: the icons are the same size and sit on the same line. */}
           <div className="mx-auto flex max-w-2xl items-center gap-0.5 rounded-full border border-control bg-white p-1 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-100">
             <button type="button" onClick={newChat} disabled={busy} title="New chat" className={iconButton} aria-label="New chat"><PlusIcon size={20} /></button>
-            <input value={text} onChange={(e) => setText(e.target.value)} disabled={busy} aria-label="Message Genie" maxLength={MAX_MESSAGE_LENGTH}
+            <input value={speech.hearing || text} onChange={(e) => { setText(e.target.value); speech.clearProblem(); }} readOnly={speech.listening} disabled={busy} aria-label="Message Genie" maxLength={MAX_MESSAGE_LENGTH}
               placeholder={speech.listening ? "Listening…" : "Ask for a dish"}
               className="h-10 min-w-0 flex-1 bg-transparent px-2 focus:outline-none" />
             <button type="button" onClick={() => setVoiceOut(!voiceOut)} aria-pressed={voiceOut} aria-label="Read replies aloud"

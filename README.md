@@ -127,7 +127,7 @@ Environment variables are documented in [.env.example](.env.example).
 | G1 | Streaming replies with a readable tool-call trace | ✅ |
 | G2 | Preference memory from past orders (`get_profile` → "your usual?") | ✅ |
 | G3 | Live order tracking pushed into the chat (SSE) | ✅ |
-| Bonus | Voice in/out (Web Speech API), Hinglish (prompt + yes-detection) | ✅ |
+| Bonus | Voice in/out (Web Speech API; use Chrome to speak, Brave has no speech service), Hinglish (prompt + yes-detection) | ✅ |
 | Bonus | Delivery address picked on a map, like food apps: search, current location, drag the map under the pin, flat and street required (OpenStreetMap tiles, Photon geocoder through our server) | ✅ |
 | Bonus | Suggestions from time of day **and live weather** at the user's locality (Open-Meteo, no key; degrades gracefully) | ✅ |
 | Bonus | Group orders via a shared link: each friend picks from **any restaurant** in the host's city (one person's chaat, another's biryani), every dish checked against the diet and allergies of whoever added it; the host previews once (per-restaurant breakdown, combined total, ₹2,000 rule on the total) and places once, which creates one linked order per restaurant, all or none; cancelling cancels every restaurant's part together while all can still be cancelled | ✅ |
