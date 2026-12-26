@@ -249,7 +249,7 @@ export function ChatScreen({ user, active = true }: { user: User; active?: boole
         updateLast((t) => ({ ...t, done: true }));
         setBusy(false);
         setAnnouncement([reply.trim() && `Genie: ${reply.trim()}`, failure].filter(Boolean).join(" ") || "Genie replied.");
-        if (voiceOut && reply) speak(reply);
+        if (voiceOut && reply) speak(reply, user.address?.line);
       }
     }
   }

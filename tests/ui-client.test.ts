@@ -413,3 +413,27 @@ describe("veg dot", () => {
     expect(dots.map((d) => d.props["aria-label"])).toEqual(["Vegetarian", "Contains egg", "Non-vegetarian"]);
   });
 });
+
+describe("reading replies aloud", () => {
+  const v = (name: string, lang: string) => ({ name, lang });
+  const windows = [v("Microsoft David", "en-US"), v("Microsoft Ravi - English (India)", "en-IN"), v("Microsoft Heera - English (India)", "en-IN")];
+  it("speaks with Heera on Windows, and with the best Hindi voice where there is no Heera", async () => {
+    const { pickVoice } = await import("../web/src/voice.js");
+    const google = v("Google हिन्दी", "hi-IN");
+    expect(pickVoice([...windows, google, v("Microsoft स्वरा Online (Natural)", "hi-IN")])?.name).toContain("Heera"); // not Ravi, who is listed first
+    expect(pickVoice([v("Samantha", "en-US"), v("Rishi", "en-IN"), google])).toBe(google); // Chrome on a Mac
+    expect(pickVoice([v("hi-in-x-hia-local", "hi_IN")])?.lang).toBe("hi_IN"); // Android
+    expect(pickVoice([v("Samantha", "en-US")])).toBeUndefined();
+  });
+  it("says prices, quantities and the question the way a person would", async () => {
+    const { spokenText } = await import("../web/src/voice.js");
+    expect(spokenText("- 2x **Masala Dosa** – ₹1,272\n- **ETA:** ~22 minutes\n\nShall I place this order? (yes/no)")).toBe("2 Masala Dosa, 1,272 rupees\nArriving in about 22 minutes\n\nShall I place this order? Yes or no?");
+    expect(spokenText("10 × Kadai Paneer 🍛")).toBe("10 Kadai Paneer");
+  });
+  it("leaves out order numbers and the delivery address", async () => {
+    const { spokenText } = await import("../web/src/voice.js");
+    expect(spokenText("Your order (ord_14qLbLgs3m0o) is placed!\n- **Order ID:** `ord_Pp-TXf_F0FK9`\n- **Deliver to:** Flat 1, Test House\n- Total: ₹136")).toBe("Your order is placed!\n\nTotal: 136 rupees");
+    expect(spokenText("Masala Dosa — ₹272 (38 mins mein delivery, 12th Main, Indiranagar).", "12th Main, Indiranagar")).toBe("Masala Dosa, 272 rupees (38 mins mein delivery).");
+    expect(spokenText("It reaches you at 12th Main, Indiranagar in 31 minutes. Delivery ETA: 31 minutes", "12th Main, Indiranagar")).toBe("It reaches you in 31 minutes. Arriving in 31 minutes");
+  });
+});
