@@ -24,7 +24,7 @@ async function errorFrom(res: Response, hadToken: boolean): Promise<ApiError> {
   const parsed: unknown = await res.json().catch(() => null);
   const data = (parsed && typeof parsed === "object" ? parsed : {}) as { issues?: unknown; error?: unknown; code?: unknown; details?: unknown };
   const issues = Array.isArray(data.issues)
-    ? data.issues.map((i: { path?: string; message?: string }) => `${i?.path ?? ""}: ${i?.message ?? ""}`).join("; ")
+    ? data.issues.map((i: { path?: string; message?: string }) => (i?.path === "phone" ? i.message : `${i?.path ?? ""}: ${i?.message ?? ""}`)).join("; ")
     : "";
   const message = issues || (typeof data.error === "string" && data.error) || `Request failed (${res.status})`;
   return new ApiError(message, res.status, typeof data.code === "string" ? data.code : undefined, data.details && typeof data.details === "object" ? (data.details as Record<string, unknown>) : undefined);
@@ -194,7 +194,7 @@ export async function placeOrder(body: { confirmation_id: string; acknowledge_to
 
 // ---------- shared types (mirror the server's JSON) ----------
 export interface User {
-  id: string; email: string; name: string; diet: "veg" | "jain" | "eggetarian" | "nonveg"; allergens: string[];
+  id: string; email: string; name: string; phone: string; diet: "veg" | "jain" | "eggetarian" | "nonveg"; allergens: string[];
   budget: number; city: string; address: { line: string; flat: string; locality: string; lat: number; lng: number }; isEval: boolean;
 }
 export interface CartItem { dish_id: string; name: string; unit_price: number; quantity: number; line_total: number; veg_type: string; spice_level: number; allergens: string[] }

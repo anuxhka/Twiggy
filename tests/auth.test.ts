@@ -92,6 +92,36 @@ describe("sign-up", () => {
   });
 });
 
+describe("phone number", () => {
+  it("is optional, and is stored one way however it is typed", async () => {
+    expect((await signup({ email: "nophone@twiggy.test" })).body.user.phone).toBe("");
+    for (const [i, phone] of ["98765 43210", "+91-98765-43210", "098765 43210", "919876543210"].entries()) {
+      const res = await signup({ email: `phone${i}@twiggy.test`, phone });
+      expect(res.body.user.phone, phone).toBe("+919876543210");
+    }
+  });
+  it("refuses what isn't an Indian mobile number, and says so", async () => {
+    for (const phone of ["12345", "1234567890", "+1 415 555 2671", "98765432101", "phone"]) {
+      const res = await signup({ email: "badphone@twiggy.test", phone });
+      expect(res.status, phone).toBe(400);
+      expect(res.body.issues[0]).toMatchObject({ path: "phone", message: expect.stringContaining("10-digit") });
+    }
+  });
+  it("can be changed and removed, stays when a client leaves it out, and only its owner sees it", async () => {
+    const { body } = await signup({ email: "phoneowner@twiggy.test", phone: "9876543210" });
+    const profile = { name: "Asha", diet: "jain", allergens: [], city: "Mumbai", address_line: "12 Test Lane", budget: 400 };
+    const put = async (extra: object) => (await call("PUT", "/api/me", { ...profile, ...extra }, body.token)).body.user.phone;
+    expect(await put({})).toBe("+919876543210");
+    expect(await put({ phone: "6000000001" })).toBe("+916000000001");
+    const group = await call("POST", "/api/groups", {}, body.token);
+    const friend = await signup({ email: "phonefriend@twiggy.test" });
+    const seen = await call("GET", `/api/groups/${group.body.group_id}`, undefined, friend.body.token);
+    expect(seen.status).toBe(200);
+    expect(JSON.stringify(seen.body)).not.toContain("6000000001");
+    expect(await put({ phone: "" })).toBe("");
+  });
+});
+
 describe("log-in and log-out", () => {
   it("logs in with any capitals in the email", async () => {
     const res = await call("POST", "/api/auth/login", { email: " Asha@Twiggy.TEST ", password: PASSWORD });

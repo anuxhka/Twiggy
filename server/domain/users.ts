@@ -11,18 +11,19 @@ import { config } from "../config.js";
 import { resolveAddress, storedAllergens, type ProfileInput, type UserProfile, type Diet } from "./profile.js";
 
 interface UserRow {
-  id: string; email: string; name: string; diet: Diet; allergens: string[]; budget: number;
+  id: string; email: string; name: string; phone: string; diet: Diet; allergens: string[]; budget: number;
   city: string; locality: string; address_line: string; address_flat: string; lat: number; lng: number; is_eval: boolean;
   password_hash?: string | null;
 }
 
-const USER_COLUMNS = "u.id, u.email, u.name, u.diet, u.allergens, u.budget, u.city, u.locality, u.address_line, u.address_flat, u.lat, u.lng, u.is_eval";
+const USER_COLUMNS = "u.id, u.email, u.name, u.phone, u.diet, u.allergens, u.budget, u.city, u.locality, u.address_line, u.address_flat, u.lat, u.lng, u.is_eval";
 
 export function toProfile(row: UserRow): UserProfile {
   return {
     id: row.id,
     email: row.email,
     name: row.name,
+    phone: row.phone,
     diet: row.diet,
     allergens: storedAllergens(row.allergens),
     budget: row.budget,
@@ -49,11 +50,11 @@ export async function createUser(
   const passwordHash = input.password ? await bcrypt.hash(input.password, 10) : null;
   try {
     const { rows } = await db.query<UserRow>(
-      `INSERT INTO users AS u (id, email, password_hash, name, diet, allergens, budget, city, locality, address_line, lat, lng, is_eval, address_flat)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+      `INSERT INTO users AS u (id, email, password_hash, name, diet, allergens, budget, city, locality, address_line, lat, lng, is_eval, address_flat, phone)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
        RETURNING ${USER_COLUMNS}`,
       [id, input.email.trim().toLowerCase(), passwordHash, input.name ?? input.email.split("@")[0], input.diet, input.allergens,
-        input.budget, input.city, address.locality, address.line, address.lat, address.lng, input.isEval ?? false, address.flat],
+        input.budget, input.city, address.locality, address.line, address.lat, address.lng, input.isEval ?? false, address.flat, input.phone ?? ""],
     );
     return toProfile(rows[0]!);
   } catch (err) {
@@ -113,10 +114,10 @@ export async function updateProfile(db: Db, userId: string, input: ProfileInput)
   await lockCart(tx, userId); // the cart is emptied below; no add may slip in between
   const { rows } = await tx.query<UserRow>(
     `UPDATE users AS u SET name = COALESCE($2, u.name), diet = $3, allergens = $4, budget = $5, city = $6,
-       locality = $7, address_line = $8, lat = $9, lng = $10, address_flat = $11
+       locality = $7, address_line = $8, lat = $9, lng = $10, address_flat = $11, phone = COALESCE($12, u.phone)
      WHERE u.id = $1 RETURNING ${USER_COLUMNS}`,
     [userId, input.name ?? null, input.diet, input.allergens, input.budget, input.city,
-      address.locality, address.line, address.lat, address.lng, address.flat],
+      address.locality, address.line, address.lat, address.lng, address.flat, input.phone ?? null],
   );
   // Dishes from the old city can no longer be delivered: take them out. (The cart row
   // itself stays: deleting it pulled the rug from under an add_to_cart running alongside.)

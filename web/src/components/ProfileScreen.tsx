@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { api, type Meta, type User } from "../api";
 import { DEMO } from "./AuthScreen";
-import { ADDRESS_MISSING, ProfileFields, type ProfileDraft } from "./ProfileFields";
+import { ADDRESS_MISSING, localPhone, PhoneField, ProfileFields, type ProfileDraft } from "./ProfileFields";
 import { input, label, primary } from "./ui";
 
 export function ProfileScreen({ user, meta, onSaved, onDeleted }: { user: User; meta: Meta; onSaved: (u: User) => void; onDeleted: () => void }) {
+  const isDemo = user.email === DEMO.email; // everyone shares it, so it has no place for a phone number
   const [draft, setDraft] = useState<ProfileDraft>({
-    name: user.name, diet: user.diet, allergens: user.allergens, budget: user.budget, city: user.city,
+    name: user.name, ...(isDemo ? {} : { phone: localPhone(user.phone ?? "") }), diet: user.diet, allergens: user.allergens, budget: user.budget, city: user.city,
     locality: user.address.locality, address_line: user.address.line,
     address_flat: user.address.flat, lat: user.address.lat, lng: user.address.lng,
   });
@@ -32,12 +33,13 @@ export function ProfileScreen({ user, meta, onSaved, onDeleted }: { user: User; 
         <p className="mt-1 text-sm text-stone-600">Your diet and allergies are enforced by Twiggy's servers on every order, from Genie or any AI assistant you connect.</p>
         <div className="mt-7 grid gap-6">
           <label className={label}>Name<input className={input} required maxLength={80} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+          {!isDemo && <PhoneField value={draft.phone ?? ""} onChange={(phone) => { setDraft({ ...draft, phone }); setStatus(""); }} />}
           <ProfileFields meta={meta} draft={draft} onChange={(d) => { setDraft(d); setStatus(""); }} />
         </div>
         <button className={`mt-7 h-11 px-6 ${primary}`}>Save</button>
         {status && <p role="status" className="mt-3 text-sm text-stone-700">{status}</p>}
       </form>
-      <DeleteAccount isDemo={user.email === DEMO.email} onDeleted={onDeleted} />
+      <DeleteAccount isDemo={isDemo} onDeleted={onDeleted} />
     </div>
   );
 }
@@ -74,7 +76,7 @@ function DeleteAccount({ isDemo, onDeleted }: { isDemo: boolean; onDeleted: () =
       <p className="mt-1 text-sm text-stone-600">
         {isDemo
           ? "Everyone shares this demo account, so it can't be deleted. Sign up for your own to try this."
-          : "Removes your profile, address, cart, orders, group orders and chats with Genie. AI assistants you connected stop working. This can't be undone."}
+          : "Removes your profile, address, phone number, cart, orders, group orders and chats with Genie. AI assistants you connected stop working. This can't be undone."}
       </p>
       {!isDemo && !open && (
         <button type="button" onClick={() => setOpen(true)} className="press mt-4 h-11 rounded-lg border border-control px-5 text-[15px] font-medium text-red-700 hover:bg-red-50">Delete my account</button>

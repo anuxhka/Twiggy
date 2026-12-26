@@ -65,7 +65,7 @@ const profileUpdateSchema = profileInputSchema.superRefine(requireAddress);
 // Lenient on shape so a test harness never trips on formatting: city defaults to
 // Bengaluru, allergens may be a comma-separated string or null, budget may be null or
 // fractional. The diet is never guessed: without one there is no safe default.
-const evalProfileSchema = profileInputSchema.extend({
+const evalProfileSchema = profileInputSchema.omit({ phone: true }).extend({
   city: profileInputSchema.shape.city.default("Bengaluru"),
   allergens: z.preprocess(
     (v) => (v == null ? [] : typeof v === "string" ? v.split(/[,;/]|\band\b/).map((x) => x.trim()).filter(Boolean) : v),

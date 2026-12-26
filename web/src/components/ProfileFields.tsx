@@ -7,6 +7,7 @@ import { input, label, Select } from "./ui";
 
 export interface ProfileDraft {
   name: string;
+  phone?: string;
   diet: string;
   allergens: string[];
   budget: number;
@@ -29,6 +30,20 @@ const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace("
 const row = "flex cursor-pointer items-center gap-2.5 whitespace-nowrap rounded-md py-1.5 text-[15px] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500";
 const mark = (on: boolean) =>
   `grid size-5 shrink-0 place-items-center rounded border ${on ? "border-brand-600 bg-brand-600 text-white" : "border-control"}`;
+
+/** "+919876543210" as people read it: "98765 43210" (the +91 stands in front of the box). */
+export const localPhone = (p: string) => p.replace(/^\+91(\d{5})(\d{5})$/, "$1 $2");
+
+export function PhoneField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label className={label}>Phone number<span className="ml-2 font-normal text-stone-500">Optional</span>
+      <span className="relative block sm:max-w-80">
+        <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[15px] font-normal text-stone-500">+91</span>
+        <input className={`${input} pl-12 tabular-nums`} type="tel" inputMode="tel" autoComplete="tel-national" maxLength={20} value={value} onChange={(e) => onChange(e.target.value)} />
+      </span>
+    </label>
+  );
+}
 
 function Options({ legend, hint, children }: { legend: string; hint?: string; children: ReactNode }) {
   return (

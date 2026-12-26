@@ -14,6 +14,8 @@ export interface UserProfile {
   id: string;
   email: string;
   name: string;
+  /** "+919876543210", or "" if not given. Only its owner sees it: never the model, MCP clients or group members. */
+  phone: string;
   diet: Diet;
   allergens: string[];
   budget: number;
@@ -158,8 +160,20 @@ export const storedAllergens = (list: string[]): string[] =>
   [...new Set(list.flatMap((a) => { const now = normalizeAllergens([a]); return now.length ? now : [a]; }))];
 
 /** Shared validation for sign-up, profile edits and the eval token endpoint. */
+/** An Indian mobile number as people type it ("98765 43210", "+91-98765-43210", "098765...") -> "+919876543210". */
+export function normalizePhone(input: string): string | null {
+  const m = /^(?:\+?91|0)?([6-9]\d{9})$/.exec(input.replace(/[\s().-]/g, ""));
+  return m ? `+91${m[1]}` : null;
+}
+
 export const profileInputSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
+  // Left out: unchanged. Empty: removed.
+  phone: z.string().trim().max(30).transform((v, ctx) => {
+    const p = v && normalizePhone(v);
+    if (p === null) ctx.addIssue({ code: "custom", message: "Enter a 10-digit Indian mobile number, like 98765 43210" });
+    return p ?? "";
+  }).optional(),
   diet: z.string().transform((v, ctx) => {
     const d = normalizeDiet(v);
     if (!d) ctx.addIssue({ code: "custom", message: `diet must be one of ${DIETS.join(", ")}` });

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, type Meta, type User } from "../api";
-import { ADDRESS_MISSING, ProfileFields, type ProfileDraft } from "./ProfileFields";
+import { ADDRESS_MISSING, PhoneField, ProfileFields, type ProfileDraft } from "./ProfileFields";
 import { input, label, primary } from "./ui";
 import { Logo } from "./Icons";
 
@@ -25,7 +25,7 @@ export function AuthScreen({ meta, notice = "", onAuthed }: { meta: Meta; notice
       setPassword(DEMO.password);
     }
   };
-  const [draft, setDraft] = useState<ProfileDraft>({ name: "", diet: "veg", allergens: [], budget: 500, city: "Bengaluru", locality: "", address_line: "" });
+  const [draft, setDraft] = useState<ProfileDraft>({ name: "", phone: "", diet: "veg", allergens: [], budget: 500, city: "Bengaluru", locality: "", address_line: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -69,6 +69,7 @@ export function AuthScreen({ meta, notice = "", onAuthed }: { meta: Meta; notice
               <label className={label}>Name<input className={input} required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
             )}
             <label className={label}>Email<input className={input} type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+            {mode === "signup" && <PhoneField value={draft.phone ?? ""} onChange={(phone) => { setDraft({ ...draft, phone }); setError(""); }} />}
             <label className={label}>Password
               <input className={input} type="password" required minLength={mode === "signup" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"}
                 value={password} onChange={(e) => setPassword(e.target.value)} />
