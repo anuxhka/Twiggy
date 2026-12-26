@@ -5,7 +5,7 @@ import type { Db } from "../db/client.js";
 import { getMenu, searchRestaurants } from "../domain/catalog.js";
 import { addToCart, clearCart, updateCartItem, viewCart } from "../domain/cart.js";
 import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder } from "../domain/orders.js";
-import { cancelGroupOrder, createGroup, groupMenu, groupRestaurants, placeGroupOrder, previewGroupOrder, setGroupItem, viewGroup } from "../domain/groups.js";
+import { cancelGroupOrder, createGroup, groupMenu, groupSearch, placeGroupOrder, previewGroupOrder, setGroupItem, viewGroup } from "../domain/groups.js";
 import { suggestionsFor } from "../domain/suggestions.js";
 import { requireUser } from "./auth.js";
 
@@ -81,9 +81,9 @@ export function commerceRouter(db: Db): Router {
   r.get("/groups/:id", async (req, res) => {
     res.json(await viewGroup(db, req.user!, req.params.id!));
   });
-  r.get("/groups/:id/restaurants", async (req, res) => {
+  r.get("/groups/:id/search", async (req, res) => {
     const { query } = z.object({ query: z.string().max(100).optional() }).parse(req.query);
-    res.json(await groupRestaurants(db, req.user!, req.params.id!, query));
+    res.json(await groupSearch(db, req.user!, req.params.id!, query));
   });
   r.get("/groups/:id/menu", async (req, res) => {
     const { restaurant_id } = z.object({ restaurant_id: z.string().min(1).max(20) }).parse(req.query);

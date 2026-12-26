@@ -20,6 +20,11 @@ interface Group {
 interface MenuDish { id: string; name: string; price: number; spice_level: number; veg_type: string; eta_minutes: number }
 interface Menu { restaurant: { id: string; name: string; cuisine: string; rating: number }; dishes: MenuDish[]; hidden_for_your_profile: number; accepting_orders: boolean }
 interface SearchResult { restaurant: { id: string; name: string; cuisine: string; rating: number }; eta_minutes: number; min_price: number }
+interface FoundDish extends MenuDish { restaurant: { id: string; name: string } }
+interface Found {
+  city: string; matched_by: "dish" | "restaurant" | "nothing"; /** What is missing and why, in plain words. */ message: string | null;
+  dishes: FoundDish[]; hidden_for_your_profile: number; closest_dishes: FoundDish[]; restaurants: SearchResult[];
+}
 interface PreviewPart { id: string; name: string; subtotal: number; eta_minutes: number; items: { dish_id: string; name: string; member: string; quantity: number; line_total: number }[] }
 interface GroupPreview { confirmation_id: string; total: number; eta_minutes: number; deliver_to: string; high_value: boolean; restaurants: PreviewPart[] }
 
@@ -92,24 +97,40 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Search any restaurant in the host's city, open one, and add dishes from its menu. */
+const FIRST_DISHES = 10;
+
+/** Search by dish, cuisine or restaurant. A dish can be added straight from the results; a restaurant opens its menu. */
 function RestaurantPicker({ groupId, startId, qty, busyDish, onSetQty }: {
   groupId: string; startId: string | null; qty: (dishId: string) => number; busyDish: string | null; onSetQty: (dishId: string, quantity: number) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [ignored, setIgnored] = useState<string[]>([]);
+  const [everywhere, setEverywhere] = useState<SearchResult[]>([]);
+  const [found, setFound] = useState<Found | null>(null); // null: nothing searched for, so every restaurant is listed
+  const [showAll, setShowAll] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [error, setError] = useState("");
+  const latest = useRef(0); // a slow answer to an earlier search must not replace a newer one
 
-  const search = async (q = query) => {
+  const search = async (typed: string) => {
+    const q = typed.trim();
+    const turn = ++latest.current;
     setError("");
+    if (!q && everywhere.length) {
+      setSearching(false);
+      return setFound(null);
+    }
+    setSearching(true);
     try {
-      const res = await api<{ results: SearchResult[]; ignored_keywords?: string[] }>(`/api/groups/${groupId}/restaurants${q.trim() ? `?query=${encodeURIComponent(q.trim())}` : ""}`);
-      setResults(res.results);
-      setIgnored(res.ignored_keywords ?? []);
+      const res = await api<Found>(`/api/groups/${groupId}/search${q ? `?query=${encodeURIComponent(q)}` : ""}`);
+      if (turn !== latest.current) return;
+      setShowAll(false);
+      if (q) setFound(res);
+      else setEverywhere(res.restaurants);
     } catch (err) {
-      setError((err as Error).message);
+      if (turn === latest.current) setError((err as Error).message);
+    } finally {
+      if (turn === latest.current) setSearching(false);
     }
   };
   const open = async (restaurantId: string) => {
@@ -125,10 +146,25 @@ function RestaurantPicker({ groupId, startId, qty, busyDish, onSetQty }: {
     if (startId) void open(startId);
   }, [groupId]);
 
+  const dishRow = (d: MenuDish, canAdd: boolean, from?: { id: string; name: string }) => (
+    <li key={d.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+      <div className="min-w-0">
+        <div className="truncate text-[15px]">{d.name}</div>
+        {from && <button type="button" onClick={() => open(from.id)} aria-label={`See the menu of ${from.name}`} className="block max-w-full truncate py-0.5 text-left text-stone-700 underline-offset-4 hover:underline">{from.name}</button>}
+        <div className="text-xs text-stone-500">₹{d.price}, ~{d.eta_minutes} min <SpiceLevel level={d.spice_level} /></div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {qty(d.id) > 0
+          ? <QtyControls name={d.name} quantity={qty(d.id)} onChange={(q) => onSetQty(d.id, q)} disabled={busyDish === d.id} canAdd={canAdd} />
+          : <button onClick={() => onSetQty(d.id, 1)} disabled={busyDish === d.id || !canAdd} aria-label={`Add one ${d.name}${from ? ` from ${from.name}` : ""}`} className={`${round} bg-brand-600 text-white`}><PlusIcon size={16} /></button>}
+      </div>
+    </li>
+  );
+
   if (menu)
     return (
       <div className="mt-3">
-        <button onClick={() => setMenu(null)} className="flex items-center gap-1.5 text-sm font-medium text-brand-700"><ArrowLeftIcon size={16} /> All restaurants</button>
+        <button onClick={() => setMenu(null)} className="flex items-center gap-1.5 text-sm font-medium text-brand-700"><ArrowLeftIcon size={16} /> {found ? "Back to your search" : "All restaurants"}</button>
         <div className="mt-2 flex items-baseline justify-between gap-3">
           <h3 className="text-lg font-semibold">{menu.restaurant.name}</h3>
           <span className="shrink-0 text-xs text-stone-500">{menu.restaurant.cuisine} <StarIcon size={11} className="-mt-0.5 text-amber-500" /> {menu.restaurant.rating}</span>
@@ -136,48 +172,56 @@ function RestaurantPicker({ groupId, startId, qty, busyDish, onSetQty }: {
         {menu.hidden_for_your_profile > 0 && <p className="text-xs text-stone-500">{menu.hidden_for_your_profile} dishes hidden because of your diet or allergies.</p>}
         {!menu.accepting_orders && <p className="mt-1 text-xs text-red-700">This restaurant isn't taking orders right now.</p>}
         {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
-        <ul className="mt-3 divide-y divide-line border-y border-line">
-          {menu.dishes.map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-              <div className="min-w-0">
-                <div className="truncate text-[15px]">{d.name}</div>
-                <div className="text-xs text-stone-500">₹{d.price}, ~{d.eta_minutes} min <SpiceLevel level={d.spice_level} /></div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {qty(d.id) > 0
-                  ? <QtyControls name={d.name} quantity={qty(d.id)} onChange={(q) => onSetQty(d.id, q)} disabled={busyDish === d.id} canAdd={menu.accepting_orders} />
-                  : <button onClick={() => onSetQty(d.id, 1)} disabled={busyDish === d.id || !menu.accepting_orders} aria-label={`Add one ${d.name}`} className={`${round} bg-brand-600 text-white`}><PlusIcon size={16} /></button>}
-              </div>
-            </li>
-          ))}
-        </ul>
+        <ul className="mt-3 divide-y divide-line border-y border-line">{menu.dishes.map((d) => dishRow(d, menu.accepting_orders))}</ul>
       </div>
     );
 
+  const dishes = found ? (showAll ? found.dishes : found.dishes.slice(0, FIRST_DISHES)) : [];
+  const hidden = found?.hidden_for_your_profile ?? 0;
+  // A search that found nothing still leads somewhere: the closest dishes, or else every restaurant.
+  const restaurants = !found ? everywhere : found.restaurants.length ? found.restaurants : found.dishes.length || found.closest_dishes.length ? [] : everywhere;
   return (
     <div className="mt-3">
-      <form onSubmit={(e) => { e.preventDefault(); void search(); }} className="flex gap-2">
+      <form onSubmit={(e) => { e.preventDefault(); void search(query); }} className="flex gap-2">
         <div className="relative min-w-0 flex-1">
           <SearchIcon size={20} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-500" />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Biryani, or a restaurant" aria-label="Search restaurants" className={`h-11 ${field} pl-10`} />
+          <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value) void search(""); }} placeholder="Dish or restaurant" aria-label="Search for a dish or a restaurant" className={`h-11 ${field} pl-10`} />
         </div>
         <button className="press h-11 rounded-lg bg-stone-800 px-4 text-sm font-medium text-white">Search</button>
       </form>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
-      {ignored.length > 0 && <p className="mt-2 text-sm text-stone-600">No dish or restaurant matches “{ignored.join(" ")}”, so it was left out of the search.</p>}
-      <ul className="mt-4 divide-y divide-line border-y border-line">
-        {results.map((r) => (
-          <li key={r.restaurant.id}>
-            <button onClick={() => open(r.restaurant.id)}
-              className="group flex w-full items-center justify-between gap-3 py-3 text-left hover:text-brand-700">
-              <span className="min-w-0">
-                <span className="block truncate font-medium">{r.restaurant.name}</span>
-                <span className="text-xs text-stone-500">{r.restaurant.cuisine}, ~{r.eta_minutes} min, from ₹{r.min_price} <StarIcon size={11} className="-mt-0.5 ml-1 text-amber-500" /> {r.restaurant.rating}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div role="status" className={searching ? "opacity-60" : ""}>
+        {found?.message && <p className="mt-4 text-[15px] font-medium">{found.message}</p>}
+        {found && found.dishes.length > 0 && <p className="mt-4 text-sm text-stone-600">{found.dishes.length === 1 ? "1 dish" : `${found.dishes.length} dishes`}{hidden > 0 ? `, and ${hidden} more hidden because of your diet or allergies` : ""}</p>}
+      </div>
+      {dishes.length > 0 && <ul className="mt-2 divide-y divide-line border-y border-line">{dishes.map((d) => dishRow(d, true, d.restaurant))}</ul>}
+      {found && found.dishes.length > dishes.length && (
+        <button type="button" onClick={() => setShowAll(true)} className="mt-3 text-sm font-medium text-brand-700 underline-offset-4 hover:underline">Show all {found.dishes.length} dishes</button>
+      )}
+      {found && found.dishes.length === 0 && found.closest_dishes.length > 0 && (
+        <>
+          <h3 className="mt-5 text-sm text-stone-600">The closest dishes you can get</h3>
+          <ul className="mt-2 divide-y divide-line border-y border-line">{found.closest_dishes.map((d) => dishRow(d, true, d.restaurant))}</ul>
+        </>
+      )}
+      {restaurants.length > 0 && (
+        <>
+          {found && !found.restaurants.length && <h3 className="mt-5 text-sm text-stone-600">Restaurants you can order from</h3>}
+          <ul className={`${found && !found.restaurants.length ? "mt-2" : "mt-4"} divide-y divide-line border-y border-line`}>
+            {restaurants.map((r) => (
+              <li key={r.restaurant.id}>
+                <button onClick={() => open(r.restaurant.id)}
+                  className="group flex w-full items-center justify-between gap-3 py-3 text-left hover:text-brand-700">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{r.restaurant.name}</span>
+                    <span className="text-xs text-stone-500">{r.restaurant.cuisine}, ~{r.eta_minutes} min, from ₹{r.min_price} <StarIcon size={11} className="-mt-0.5 ml-1 text-amber-500" /> {r.restaurant.rating}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }

@@ -96,7 +96,7 @@ const RESPELL: [RegExp, string][] = [
   [/\b(?:chh?ol[ae]y?)\b/g, "chole"], [/\bbh?atur[ae]s?\b/g, "bhature"], [/\b(?:chil[iy]|chillie?)\b|\bchilly (?=paneer|chicken|gobi|potato|garlic)/g, "chilli "], [/\bmanchuria\b/g, "manchurian"],
   [/\b(?:sz?ech[uw]an|schezuan|sichuan)\b/g, "schezwan"], [/\b(?:chow ?mein|chowmin)\b/g, "noodles"], [/\bjam(?:oo|u)n(s?)\b/g, "jamun$1"], [/\bras ?mal(?:ai|lai)\b/g, "rasmalai"],
   [/\b(?:khichuri|khichri|khichadi)\b/g, "khichdi"], [/\bpar(?:an|o)?ntha(s?)\b/g, "paratha$1"], [/\bstreetfood\b/g, "street food"], [/\bsouthindian\b/g, "south indian"], [/\bnorthindian\b/g, "north indian"],
-  [/\bsea food\b/g, "seafood"], [/\bchawal\b/g, "rice"],
+  [/\bsea food\b/g, "seafood"], [/\bchawal\b/g, "rice"], [/\bchi(?:ken|kken|ckn|kan)\b/g, "chicken"],
 ];
 const RESPELL_ANY_CASE = RESPELL.map(([from, to]) => [new RegExp(from.source, "gi"), to] as const);
 const respell = (text: string) => RESPELL_ANY_CASE.reduce((t, [from, to]) => t.replace(from, to), text).replace(/\s+/g, " ").trim();
@@ -321,6 +321,8 @@ async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters
   const reasons = [...new Set(why.blocked.flatMap((d) => checkDish(user, { ...d, name: d.name.replace(/ \([^)]*\)$/, "") }).reasons))].slice(0, 3);
 
   const said = [...why.lead];
+  /** The same reasons for a person searching by hand, without the instructions to an assistant. */
+  const facts = [...why.lead, ...why.perDish.map((s) => s.replace("not safe for this user", "not safe for you"))];
   if (why.perDish.length) {
     // One dish's reason must not stand for the others: one may be unsafe, the next only closed.
     said.push(...why.perDish, "Tell them the reason for each.");
@@ -329,19 +331,22 @@ async function closestMatches(db: Queryable, user: UserProfile, f: SearchFilters
     said.push(`${why.tooSlow.count} safe match${why.tooSlow.count === 1 ? "" : "es"} can't arrive within ${f.max_eta_minutes} minutes; the fastest takes about ${why.tooSlow.fastest}.`);
   } else if (why.blocked.length) {
     said.push(`Twiggy does sell this here (${why.blocked.length} dish${why.blocked.length === 1 ? "" : "es"}), but none is safe for this user: ${reasons.join("; ")}. Tell them that is the reason, not that it isn't available.`);
+    facts.push(`You can't have this one: ${reasons.join("; ")}.`);
   } else if (said.length === 0) {
     // Is it only that the places selling it are closed?
     const shut = f.include_closed ? [] : await queryDishes(db, user, { ...f, include_closed: true }, words, false, ids);
     const shutNames = [...new Set(shut.filter((r) => checkDish(user, r).allowed).map((r) => r.r.name))].slice(0, 3);
     if (shutNames.length) said.push(`The places that sell this are closed right now (${shutNames.join(", ")}).`);
     else if (why.restaurants.length) said.push(`${why.restaurants.map((r) => r.name).join(" / ")} has nothing that matches.`);
-    else said.push("Nothing matched every filter: tell the user what was not found.");
+    facts.push(...said);
+    if (!said.length) said.push("Nothing matched every filter: tell the user what was not found.");
   }
   said.push(
     closest.length === 0 ? "There is no close alternative; ask what else they'd like."
       : `These are the closest safe options${leftRestaurant ? ", from other restaurants" : ""}${missed.length ? `, but not all of them meet ${missed.join(" and ")}: say so if you offer one` : ""}. Offer them rather than searching again with small variations.`,
   );
   return {
+    facts,
     note: said.join(" "),
     ...(why.blocked.length && !why.tooSlow.count ? { blocked_for_your_profile: { dish_count: why.blocked.length, reasons } } : {}),
     closest_dishes: closest.map((d) => ({
@@ -382,7 +387,12 @@ function dishesNamedIn(words: Keyword[], dishNames: string[]): Ask[] {
 }
 const titleCase = (s: string) => s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
-export async function searchRestaurants(db: Queryable, user: UserProfile, f: SearchFilters) {
+/**
+ * `byHand`: a person typed this into a search box (group orders). The result then also says, in
+ * `by_hand`, which dishes matched and, in plain words, what is missing and why.
+ */
+export async function searchRestaurants(db: Queryable, user: UserProfile, f: SearchFilters, byHand = false) {
+  const typed = f.query?.trim() ?? "";
   f = { ...f, nonveg_only: undefined }; // internal: only the query text can set it
   if (f.query) f = { ...f, query: respell(f.query.toLowerCase()) };
   // "sweets" as a cuisine is Desserts.
@@ -609,16 +619,47 @@ export async function searchRestaurants(db: Queryable, user: UserProfile, f: Sea
     notes.push(`Nothing on Twiggy is called ${unmatched.map((w) => `"${w}"`).join(" or ")}, so these are general results, not matches. Say that before suggesting any of them.`);
   // An unknown restaurant's namesakes, or the one named restaurant, are where to look for alternatives.
   const lookIn = named.unknown ? similarHere : lead.length ? [] : here.filter((r) => f.include_closed || r.is_open);
+  const nothing = results.length ? undefined
+    : await closestMatches(db, user, f, words, { restaurants: lookIn.map((r) => ({ id: r.id, name: r.name })), blocked, tooSlow, lead, perDish: await Promise.all(asks.map(whyMissing)) });
+  const { facts, ...when_nothing_matches } = nothing ?? { facts: [] };
+
+  const forAPerson = async () => {
+    const quoted = (w: string[]) => w.map((x) => `“${x}”`).join(" or ");
+    // Nothing typed was recognised, so what was found is simply everything nearby.
+    const lost = !!typed && !words.length && !named.found.length && !named.unknown && !notSold.length && !diets.size;
+    const missing = asks.filter((a) => ![...groups.values()].some((g) => g.dishes.some((d) => fits(d, g.restaurant, a))));
+    const about = lost ? [`Nothing here matches “${typed}”. Try a dish, a cuisine or a restaurant.`]
+      : !results.length ? (facts.length ? facts : [`“${typed}” isn't on any menu in ${user.city}.`])
+        : [
+            ...(notSoldNote ? [notSoldNote] : []),
+            ...(unmatched.length ? [`Nothing here is called ${quoted(unmatched)}, so this is for ${quoted([words.map((k) => k.from).join(" ")])}.`] : []),
+            ...(await Promise.all(missing.map(whyMissing))).map((s) => s.replace("not safe for this user", "not safe for you")),
+          ];
+    // The best match of each restaurant first, then the second of each; a dish called exactly that leads.
+    const depth = Math.max(0, ...[...groups.values()].map((g) => g.dishes.length));
+    const inTurn = Array.from({ length: depth }, (_, i) => results.flatMap((r) => {
+      const d = groups.get(r.restaurant.id)!.dishes[i];
+      return d ? [{ ...d, restaurant: { id: r.restaurant.id, name: r.restaurant.name } }] : [];
+    })).flat();
+    const exact = (d: { name: string }) => d.name.replace(/ \([^)]*\)$/, "").toLowerCase() === respell(typed.toLowerCase());
+    const byDish = !lost && words.some((k) => k.field === "dish");
+    return {
+      matched_by: lost ? ("nothing" as const) : byDish ? ("dish" as const) : ("restaurant" as const),
+      message: about.join(" ") || null,
+      dishes: byDish ? [...inTurn.filter(exact), ...inTurn.filter((d) => !exact(d))] : [],
+      hidden_for_your_profile: byDish && results.length ? [...groups.values()].reduce((n, g) => n + g.hidden_unsafe, 0) : 0,
+    };
+  };
+
   return {
     city: user.city,
+    ...(byHand ? { by_hand: await forAPerson() } : {}),
     applied_profile: { diet: user.diet, allergens: user.allergens, usual_budget: user.budget },
     ...(ignored.length ? { ignored_keywords: ignored } : {}),
     ...(results.length && notes.length ? { note: notes.join(" ") } : {}),
     total_restaurants: results.length,
     results: results.slice(0, limit).map(({ covers: _covers, ...r }) => r),
-    ...(results.length === 0
-      ? { when_nothing_matches: await closestMatches(db, user, f, words, { restaurants: lookIn.map((r) => ({ id: r.id, name: r.name })), blocked, tooSlow, lead, perDish: await Promise.all(asks.map(whyMissing)) }) }
-      : {}),
+    ...("note" in when_nothing_matches ? { when_nothing_matches } : {}),
   };
 }
 

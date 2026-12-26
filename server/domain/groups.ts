@@ -201,11 +201,23 @@ export async function viewGroup(db: Queryable, viewer: UserProfile, groupId: str
   };
 }
 
-/** Restaurants a member can add from: open, in the host's city, dishes filtered for the member. */
-export async function groupRestaurants(db: Queryable, member: UserProfile, groupId: string, query?: string) {
+/**
+ * What a member can add, searched by dish, cuisine or restaurant: open places in the host's
+ * city, dishes filtered for the member. A dish comes with its restaurant's name; anything that
+ * isn't available comes with a `message` saying so, and the closest dishes that are.
+ */
+export async function groupSearch(db: Queryable, member: UserProfile, groupId: string, query?: string) {
   const g = await loadGroup(db, groupId);
   const host = await hostOf(db, g);
-  return searchRestaurants(db, atHostsAddress(member, host), { ...(query?.trim() ? { query: query.trim() } : {}), limit: 12 });
+  const typed = query?.trim();
+  const found = await searchRestaurants(db, atHostsAddress(member, host), { ...(typed ? { query: typed } : {}), limit: 20 }, true);
+  const { matched_by, message, dishes, hidden_for_your_profile } = found.by_hand!;
+  // Without a single known word, the "closest" dishes would only be the city's top rated ones.
+  const closest = matched_by === "dish" && found.when_nothing_matches ? found.when_nothing_matches.closest_dishes : [];
+  return {
+    city: found.city, matched_by, message, dishes, hidden_for_your_profile, closest_dishes: closest,
+    restaurants: matched_by === "restaurant" ? found.results.map(({ top_dishes: _dishes, hidden_for_your_profile: _hidden, ...r }) => r) : [],
+  };
 }
 
 /** One restaurant's menu, filtered for the viewing member's own diet and allergens, with ETAs to the host. */
