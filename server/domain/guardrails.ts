@@ -29,7 +29,7 @@ const ALLERGEN_NAME_HINTS: Record<string, RegExp> = {
   peanut: /peanut|groundnut|chikki|kung pao/i,
   tree_nut: /cashew|kaju|almond|badam|walnut|pista|pistachio|butter chicken|butter masala|korma|shahi/i, // restaurant makhani/korma gravies use cashew paste
   // Recipe knowledge on top of the dataset's labels (it only adds blocks, never removes):
-  // biryani and rogan josh are made with yogurt; puri/papdi/sev are wheat; Indo-Chinese
+  // biryani and rogan josh often have yogurt; puri/papdi are wheat, sev can be; Indo-Chinese
   // batters and soy sauce contain wheat.
   dairy: /paneer|butter|cheese|ghee|cream|curd|dahi|lassi|malai|makhani|kheer|rasmalai|custard|biryani|rogan josh|raita|kulfi|gulab jamun|rasgulla/i,
   gluten: /naan|roti|paratha|bhature|noodle|pav\b|bread|maida|pasta|kathi roll|puri|papdi|\bsev\b|samosa|kachori|manchurian|kung pao|chilli (paneer|chicken)|soy sauce|jalebi/i,
