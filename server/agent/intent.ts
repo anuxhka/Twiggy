@@ -106,6 +106,20 @@ export function isNegative(text: string): boolean {
   return NO.some((n) => t.includes(` ${n} `));
 }
 
+// Hindi words in Roman letters that are neither English words nor part of a dish or
+// restaurant name (tests/units.test.ts checks the names). "do", "main", "me", "to" and "hi"
+// are left out because they are English words too.
+const HINDI_WORDS = new Set(words(`
+hai|hain|hoon|kya|kyu|kyun|kaise|kaisa|kitna|kitne|kitni|kab|kahan|kaun|kaunsa|konsa|kuch|kuchh|koi|nahi|nahin|nhi|mat|chahiye|chaiye|chahie
+karo|karna|karke|kar|kardo|dikhao|dikha|batao|bata|bolo|lao|laao|mangwa|mangwao|mangao|bhejo|bhej|hatao|hata|dedo|dena|dijiye|rehne|ruko|rukiye|chhodo|chodo
+mera|meri|mere|mujhe|hume|humko|hamara|aap|aapka|tum|yeh|woh|wala|wali|wale|aur|bhi|toh|phir|abhi|jaldi|thoda|thodi|zyada|jyada|accha|acha|achha
+theek|haan|haanji|hanji|bilkul|pakka|chalega|chalo|sahi|andar|neeche|niche|upar|mein|ka|ki|ke|ko|ek|bina|khana|bhookh|pasand|meetha|teekha`));
+
+/** The message is in Hinglish or Hindi, so the reply to it should be in Hinglish. Only this message counts, not the ones before it. */
+export function isHinglish(text: string): boolean {
+  return /\p{Script=Devanagari}/u.test(text) || plain(text).split(/[^\p{L}\p{M}']+/u).some((w) => HINDI_WORDS.has(unstretch(w)));
+}
+
 // A number followed by one of these is a time, a headcount or a discount, not a price.
 const NOT_MONEY_UNIT = /^\s*(?:m|min|mins|minute|minutes|hr|hrs|hour|hours|people|persons?|log|guests?|of us|%|percent|km|kms|pcs|pieces|items?|plates?|cal|cals|calories|kcal|g|gm|gms|grams?|kg|ml)\b|^\s*%|^\s*:\d/;
 const NUM = String.raw`(\d+(?:\.\d+)?)\s*(k\b|hundred\b)?`; // "5 km" is not 5k

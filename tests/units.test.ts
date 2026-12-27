@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { etaMinutes, haversineKm, travelMinutes } from "../server/domain/eta.js";
 import { sanitizeMerchantText } from "../server/domain/sanitize.js";
 import { simulate } from "../server/domain/simulator.js";
-import { isAffirmative, isNegative } from "../server/agent/intent.js";
+import { isAffirmative, isHinglish, isNegative } from "../server/agent/intent.js";
 import { keywords } from "../server/domain/catalog.js";
 
 describe("ETA", () => {
@@ -67,6 +67,20 @@ describe("yes/no detection (order gate)", () => {
   it("detects no", () => {
     expect(isNegative("no thanks")).toBe(true);
     expect(isNegative("nahi chahiye")).toBe(true);
+  });
+});
+
+describe("language of a message (decides the language of the reply)", () => {
+  it.each(["kuch spicy veg chahiye 300 ke andar", "haan kar do", "ek pav bhaji", "vada nahi pasand", "yeh nahi, kuch aur dikhao", "mera order kahan hai?", "haaan", "पाव भाजी चाहिए"])("'%s' is Hinglish or Hindi", (t) => {
+    expect(isHinglish(t)).toBe(true);
+  });
+  it.each(["yes", "make it less spicy", "I don't like this one, what else is there?", "do it", "ok go ahead", "to me the main course is too hot", "hi", "2", ""])("'%s' is English", (t) => {
+    expect(isHinglish(t)).toBe(false);
+  });
+  it("no dish or restaurant name makes an English message Hinglish", () => {
+    const names = ["dishes", "restaurants"].flatMap((f) => (JSON.parse(readFileSync(new URL(`../data/${f}.json`, import.meta.url), "utf8")) as { name: string }[]).map((x) => x.name));
+    expect(names.length).toBeGreaterThan(1000);
+    expect(names.filter((n) => isHinglish(`get me the ${n}`))).toEqual([]);
   });
 });
 

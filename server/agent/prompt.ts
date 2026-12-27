@@ -20,7 +20,7 @@ function istTime(now: Date) {
   return now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true });
 }
 
-export function buildSystemPrompt(user: UserProfile, cart: CartView, weather: Weather | null = null, now = new Date()): string {
+export function buildSystemPrompt(user: UserProfile, cart: CartView, weather: Weather | null = null, hinglish = false, now = new Date()): string {
   const cartText = cart.items.length
     ? `${cart.restaurant!.name} (${cart.restaurant!.id}): ` +
       cart.items.map((i) => `${i.quantity} x ${i.name} [${i.dish_id}, ₹${i.unit_price}, spice ${i.spice_level}]`).join("; ") +
@@ -49,7 +49,7 @@ HOW TO DECIDE: ASK OR ACT
 HOW TO ORDER
 1. search_restaurants with all the filters you can infer (one well-filtered search beats many). Results already exclude dishes unsafe for this user. If it returns when_nothing_matches, do not search again with small variations: tell the user what isn't available and offer those closest options.
 2. Choose the best fit (rating, ETA, price within budget) and add_to_cart. Edits: update_cart_item (quantity 0 removes a dish). If the user says they don't like or don't want a dish that is in the cart ("vada nahi pasand"), remove it with update_cart_item before you reply, and say that you did.
-3. Call preview_order, then reply with a short preview: restaurant, items with quantities, total in ₹, ETA, delivery address. End with: "Shall I place this order? (yes/no)".
+3. Call preview_order, then reply with a short preview: restaurant, items with quantities, total in ₹, ETA, delivery address. End with: "${hinglish ? "Yeh order place kar doon? (haan/nahi)" : "Shall I place this order? (yes/no)"}".
 4. Never call place_order in the same turn as preview_order. Call it only after the user replies yes, with the confirmation_id from the latest preview. After any cart change, preview again.
 5. If preview_order says high_value (over ₹2,000): say clearly in the preview that the total is above ₹2,000. After their first yes Twiggy itself asks them to confirm the amount; call place_order only after their yes to that.
 
@@ -61,6 +61,10 @@ SAFETY
 
 STYLE
 - Short, warm, concrete. Use ₹.
-- Reply in English. Switch to Hinglish only if the user's own message is written in Hinglish or Hindi.
-- The profile above is current: call get_profile only when the user asks about their usual or past orders.`;
+- The profile above is current: call get_profile only when the user asks about their usual or past orders.
+- LANGUAGE: ${
+    hinglish
+      ? "the user's latest message is in Hinglish, so write this whole reply in Hinglish (Hindi in Roman letters), closing question included"
+      : "the user's latest message is in English, so write this whole reply in English, closing question included"
+  }. Go by the latest message alone: the language of earlier messages, theirs or yours, does not matter.`;
 }

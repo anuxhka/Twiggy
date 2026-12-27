@@ -25,7 +25,7 @@ vi.mock("../server/domain/weather.js", () => ({ currentWeather: async () => null
 
 import type { Db } from "../server/db/client.js";
 import type { UserProfile } from "../server/domain/profile.js";
-import { amountQuestion, PLAIN_QUESTION, runGenieTurn, type GenieEvent } from "../server/agent/genie.js";
+import { amountQuestion, PLAIN_QUESTION, PLAIN_QUESTION_HINGLISH, runGenieTurn, type GenieEvent } from "../server/agent/genie.js";
 import { isAffirmative, isNegative, parsePriceCap } from "../server/agent/intent.js";
 import { testDb, testUser } from "./helpers.js";
 
@@ -336,6 +336,32 @@ describe("a yes only confirms what reached the user", () => {
   });
 });
 
+describe("the reply is in the language of the latest message", () => {
+  const spy = (sent: { system: string; users: string[] }[]): Step => (messages) => {
+    const all = messages as { role: string; content: string }[];
+    sent.push({ system: all[0]!.content, users: all.filter((m) => m.role === "user").map((m) => m.content) });
+    return { text: "ok" };
+  };
+  it("the message gets a note only when the chat has switched language, and the note isn't saved", async () => {
+    const sent: { system: string; users: string[] }[] = [];
+    await turn("kuch meetha chahiye", spy(sent));
+    await turn("make it less sweet", spy(sent));
+    await turn("nahi, kuch aur dikhao", spy(sent));
+    expect(sent[0]!.system).toContain("latest message is in Hinglish");
+    expect(sent[0]!.users).toEqual(["kuch meetha chahiye"]);
+    expect(sent[1]!.system).toContain("latest message is in English");
+    expect(sent[1]!.users[1]).toMatch(/^make it less sweet\n\n\[Note from Twiggy: this message is in English\./);
+    expect(sent[2]!.users.slice(0, 2)).toEqual(["kuch meetha chahiye", "make it less sweet"]);
+    expect(sent[2]!.users[2]).toContain("this message is in Hinglish");
+  });
+  it("an English-only chat goes out exactly as typed", async () => {
+    const sent: { system: string; users: string[] }[] = [];
+    await turn("something sweet", spy(sent));
+    await turn("make it two", spy(sent));
+    expect(sent[1]!.users).toEqual(["something sweet", "make it two"]);
+  });
+});
+
 describe("above ₹2,000 the code asks for the amount itself", () => {
   const reply = () => finalText();
 
@@ -348,6 +374,20 @@ describe("above ₹2,000 the code asks for the amount itself", () => {
     await turn("yes", placeLast, say("Placed!"));
     expect(placed()).toHaveLength(1);
     expect((placed()[0] as { order: { total: number } }).order.total).toBe(2401);
+  });
+
+  it("is asked in the language of the yes it answers, whatever came before", async () => {
+    await turn("7 mysore masala dosas", addAndPreview(7), say("₹2,401 total. Place it?"));
+    await turn("haan kar do");
+    expect(reply()).toBe(amountQuestion(2401, true));
+    expect(reply()).toMatch(/₹2,401.*haan\/nahi/);
+    await turn("yes maybe", placeLast);
+    expect(finalText()).toBe(PLAIN_QUESTION);
+    await turn("haan shayad", placeLast);
+    expect(finalText()).toBe(PLAIN_QUESTION_HINGLISH);
+    expect(placed()).toHaveLength(0);
+    await turn("haan kar do", placeLast, say("Ho gaya!"));
+    expect(placed()).toHaveLength(1);
   });
 
   it("'yes, confirm ₹2,401' answers it; a different amount does not", async () => {

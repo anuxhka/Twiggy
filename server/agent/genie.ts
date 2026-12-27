@@ -16,7 +16,7 @@ import type { Db } from "../db/client.js";
 import { viewCart } from "../domain/cart.js";
 import type { UserProfile } from "../domain/profile.js";
 import { createMcpServer } from "../mcp/server.js";
-import { isAffirmative, isNegative, parsePriceCap } from "./intent.js";
+import { isAffirmative, isHinglish, isNegative, parsePriceCap } from "./intent.js";
 import { costUsd, streamStep, type Message, type Tool } from "./llm.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { findUngroundedDishes } from "./grounding.js";
@@ -70,9 +70,12 @@ const lastOffered = (p: PendingConfirmation) => Math.max(p.turn, p.askedAgain ??
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 /** Asked when the reply to a preview wasn't a clear yes. The preview card is shown again with it, so the order isn't spelled out twice. */
 export const PLAIN_QUESTION = "Just to be sure: shall I place this order? (yes/no)";
+export const PLAIN_QUESTION_HINGLISH = "Ek baar confirm kar dijiye: yeh order place kar doon? (haan/nahi)";
 /** Asked by the code, not the model, so it can't be reworded, cut off or skipped. */
-export const amountQuestion = (total: number) =>
-  `This order comes to ${rupees(total)}, which is above ₹2,000, so I'm checking once more. Shall I place it for ${rupees(total)}? (yes/no)`;
+export const amountQuestion = (total: number, hinglish = false) =>
+  hinglish
+    ? `Yeh order ${rupees(total)} ka hai, yaani ₹2,000 se zyada, isliye ek baar aur confirm karna hai. ${rupees(total)} mein place kar doon? (haan/nahi)`
+    : `This order comes to ${rupees(total)}, which is above ₹2,000, so I'm checking once more. Shall I place it for ${rupees(total)}? (yes/no)`;
 
 interface SessionState {
   turn: number;
@@ -311,6 +314,15 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
 
   const messages: Message[] = trimHistory([...session.messages, { role: "user", content: opts.text }]);
 
+  // The reply is in the language of this message, not of the chat so far. In a chat that has
+  // switched language the model copied its own earlier replies whatever the system prompt
+  // said, so there the message goes out with a note. The note is not saved.
+  const hinglish = isHinglish(opts.text);
+  const latest = messages.at(-1)!;
+  const switched = messages.some((m) => m.role === "user" && typeof m.content === "string" && isHinglish(m.content) !== hinglish);
+  const languageNote = `[Note from Twiggy: this message is in ${hinglish ? "Hinglish" : "English"}. Write the whole reply in ${hinglish ? "Hinglish" : "English"}, even though earlier messages were in another language.]`;
+  const toSend = () => (switched ? messages.map((m) => (m === latest ? ({ role: "user", content: `${opts.text}\n\n${languageNote}` } as Message) : m)) : messages);
+
   // Is this message a yes to the preview that was the open question?
   const open = state.pending;
   const yesToPreview = !!open && !raisedCap && lastOffered(open) === state.turn - 1 && isAffirmative(opts.text, open.total);
@@ -318,7 +330,7 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
   // call, so the question always goes out as written. It counts as asked only if the
   // browser was still there to receive it.
   if (open && yesToPreview && open.highValue && open.askedAgain == null) {
-    const question = amountQuestion(open.total);
+    const question = amountQuestion(open.total, hinglish);
     emit({ type: "text", delta: question });
     if (!opts.signal?.aborted) open.askedAgain = state.turn;
     else open.keptOpen = state.turn; // they did say yes: their next yes gets the question again
@@ -368,18 +380,18 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
     let groundingChecked = false;
     // The cart as it was when the user wrote. Refreshing it after every step made the model
     // describe a dish it had just added as one the user already had ("keeping your cart").
-    const system: Message = { role: "system", content: buildSystemPrompt(user, await viewCart(db, user), weather) };
+    const system: Message = { role: "system", content: buildSystemPrompt(user, await viewCart(db, user), weather, hinglish) };
     let previewOwed = false; // the cart changed in this turn and no preview has followed yet
     for (let step = 0; step < MAX_STEPS; step++) {
       if (opts.signal?.aborted) break; // the user left: stop spending LLM calls
-      let result = await complete([system, ...messages]);
+      let result = await complete([system, ...toSend()]);
 
       // A changed cart is always followed by a preview: now and then the model answers
       // without one, so that answer is dropped and the preview call is made compulsory.
       if (result.toolCalls.length === 0 && previewOwed) {
         previewOwed = false;
         emit({ type: "text_reset" });
-        result = await complete([system, ...messages], "preview_order");
+        result = await complete([system, ...toSend()], "preview_order");
       }
 
       // Grounding check (in code): a final reply that names dishes Twiggy doesn't
@@ -395,7 +407,7 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
             role: "user",
             content: `[Automatic check by Twiggy, not from the user] Your reply named ${invented.map((d) => `"${d}"`).join(", ")}, which Twiggy does not sell. Rewrite the same reply without those: suggest Twiggy cuisines, or dishes that tools returned.`,
           };
-          result = await complete([system, ...messages, { role: "assistant", content: result.text }, note]);
+          result = await complete([system, ...toSend(), { role: "assistant", content: result.text }, note]);
           if (result.toolCalls.length === 0 && findUngroundedDishes(result.text, names.dishes, names.restaurants).length)
             result = replaceReply(result, await askForACuisine(db, user.city));
         }
@@ -488,8 +500,9 @@ async function runTurn(opts: TurnOptions): Promise<TurnMetrics> {
       if (askAgain && state.pending?.preview) {
         emit({ type: "text_reset" });
         emit({ type: "preview", preview: state.pending.preview });
-        emit({ type: "text", delta: PLAIN_QUESTION });
-        messages.push({ role: "assistant", content: PLAIN_QUESTION });
+        const question = hinglish ? PLAIN_QUESTION_HINGLISH : PLAIN_QUESTION;
+        emit({ type: "text", delta: question });
+        messages.push({ role: "assistant", content: question });
         if (!opts.signal?.aborted) state.pending.keptOpen = state.turn;
         break;
       }
